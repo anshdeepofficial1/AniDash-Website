@@ -1,4 +1,8 @@
-name = "anidashgo"
-pages_build_output_dir = "./seanime-web/out"
+name = "anidashgo-api"
+main = "worker/backend.js"
 compatibility_date = "2026-11-28"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+ANIDASH_WEB_ORIGIN = "https://anidashgo.vercel.app"
