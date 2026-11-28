@@ -7,18 +7,35 @@ import malConfig from "../../api/mal-config.js";
 import malToken from "../../api/mal-token.js";
 import malData from "../../api/mal-data.js";
 import news from "../../api/news.js";
+import episodeMap from "../../api/episode-map.js";
 
 const routes = new Map([
  ["catalog", catalogue], ["episode-metadata", episodes], ["auth-config", auth],
- ["mal-config", malConfig], ["mal-token", malToken], ["mal-data", malData], ["news", news]
+ ["mal-config", malConfig], ["mal-token", malToken], ["mal-data", malData], ["news", news], ["episode-map", episodeMap]
 ]);
 const pairActions = new Set(["create","session","approve","status","account","anilist","logout","devices","management"]);
 const json=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
-export async function onRequest({request}) {
+const publicPaths=new Set(["health","catalog","episode-metadata","episode-map","news"]);
+const frontend="https://anidashgo.vercel.app";
+export async function onRequest(context){
+ const {request}=context;
+ const url=new URL(request.url),name=url.pathname.replace(/^\/api\//,"").replace(/\/$/,""),origin=request.headers.get("origin");
+ const allowed=publicPaths.has(name)&&origin===frontend;
+ if(request.method==="OPTIONS"){
+  if(!allowed)return json({error:"Origin not allowed"},403);
+  return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":frontend,"Access-Control-Allow-Methods":"GET, OPTIONS","Access-Control-Allow-Headers":"Accept","Access-Control-Max-Age":"86400","Vary":"Origin"}});
+ }
+ if(origin&&origin!==url.origin&&origin!==frontend)return json({error:"Origin not allowed"},403);
+ if(publicPaths.has(name)&&!["GET","HEAD"].includes(request.method))return json({error:"GET only"},405);
+ const response=await dispatch(context);
+ if(allowed){const headers=new Headers(response.headers);headers.set("Access-Control-Allow-Origin",frontend);headers.append("Vary","Origin");return new Response(response.body,{status:response.status,headers});}
+ return response;
+}
+async function dispatch({request}) {
  const url=new URL(request.url);
  const name=url.pathname.replace(/^\/api\//,"").replace(/\/$/,"");
  if(name==="health")return json({ok:true,platform:"cloudflare-pages",mediaRelay:false});
- if(["media","justanime","hianime","anikoto","episode-map"].includes(name))return json({error:"Built-in streaming relay is unavailable on this hosting configuration. Use an authorized direct playback source."},503);
+ if(["media","justanime","hianime","anikoto"].includes(name))return json({error:"Built-in streaming relay is unavailable on this hosting configuration. Use an authorized direct playback source."},503);
  let handler=routes.get(name);
  const query=Object.fromEntries(url.searchParams);
  if(name.startsWith("device-pair/")){
@@ -31,7 +48,7 @@ export async function onRequest({request}) {
  // Only trust the platform-generated connecting IP, never client forwarding headers.
  delete headers["x-vercel-forwarded-for"];
  delete headers["x-forwarded-for"];
- headers.host=url.host;
+ // Vercel account-only rewrites preserve the exact original browser Origin.\n headers.host=request.headers.get("origin")===frontend?new URL(frontend).host:url.host;
  headers["x-forwarded-for"]=request.headers.get("cf-connecting-ip")||"unknown";
  let body;
  if(!["GET","HEAD"].includes(request.method)){
