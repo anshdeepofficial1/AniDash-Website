@@ -199,6 +199,13 @@ async function pipeBody(response, res) {
 }
 
 export default async function handler(req, res) {
+  // Emergency stop: prevent ANY upstream video fetch when the relay is disabled.
+  // Enable only after a verified authorized direct-delivery replacement, or
+  // explicitly as a quota-protection measure that may interrupt relay playback.
+  if (process.env.ANIDASH_DISABLE_MEDIA_RELAY === "1") {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(503).json({ error: "Relayed playback is temporarily unavailable.", code: "MEDIA_RELAY_DISABLED" });
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     return res.status(405).json({ error: "Use GET or HEAD" });
   }
