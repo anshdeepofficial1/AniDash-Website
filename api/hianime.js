@@ -1,3 +1,4 @@
+import { signedMediaUrl } from "../server/media-sign.js";
 import crypto from "node:crypto";
 
 const API_BASE = String(process.env.HIANIME_API_URL || "https://shonenx-aniwatch-instance.vercel.app/api/v2/hianime").replace(/\/$/, "");
@@ -57,6 +58,8 @@ function mediaUrl(req, raw, isHls, playbackHeaders = {}) {
       }
     }
     const headerParam = Object.keys(safeHeaders).length ? "&headers=" + encodeURIComponent(JSON.stringify(safeHeaders)) : "";
+    const signed = signedMediaUrl(target.toString(), isHls, safeHeaders);
+    if (signed) return signed;
     return proto + "://" + host + "/api/media?url=" + encodeURIComponent(target.toString()) + "&hls=" + (isHls ? "1" : "0") + headerParam;
   } catch {
     return String(raw || "");

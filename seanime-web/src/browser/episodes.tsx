@@ -39,11 +39,14 @@ type StreamSource = {
 }
 
 
-// Avoid downloading unseen episodes through our metered Vercel relay.
+// Avoid downloading unseen episodes through a metered relay: the legacy Vercel
+// /api/media route, or the signed Cloudflare media Worker (/m?t=...), whose free
+// plan is capped at 100k requests/day.
 function isSiteMediaRelay(raw: string) {
   try {
     const url = new URL(raw, window.location.origin)
-    return url.origin === window.location.origin && url.pathname === "/api/media"
+    if (url.origin === window.location.origin && url.pathname === "/api/media") return true
+    return url.pathname === "/m" && url.searchParams.has("t")
   } catch { return false }
 }
 

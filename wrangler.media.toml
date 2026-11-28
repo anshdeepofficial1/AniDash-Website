@@ -1,0 +1,12 @@
+# Separate Worker for video delivery, so the existing API Worker (anidashgo-api)
+# is untouched. Deploy:  npx wrangler deploy -c wrangler.media.toml
+# Then set the secret: npx wrangler secret put MEDIA_SIGNING_KEY -c wrangler.media.toml
+name = "anidashgo-media"
+main = "worker/media.js"
+compatibility_date = "2026-11-28"
+workers_dev = true
+keep_vars = true
+preview_urls = false
+
+[vars]
+ANIDASH_WEB_ORIGIN = "https://anidashgo.vercel.app"
