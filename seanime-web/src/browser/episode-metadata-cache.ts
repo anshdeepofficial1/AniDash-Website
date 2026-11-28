@@ -1,3 +1,4 @@
+import {publicApiUrl} from "./public-api-origin"
 export type Metadata = {
   number: number
   title: string
@@ -28,7 +29,7 @@ export function loadEpisodePage(id: number, mal: number, page: number, fast = tr
   if (old?.length && !force) return Promise.resolve(old)
   const pending = metadataPending.get(key)
   if (pending) return pending
-  const request = fetch("/api/episode-metadata?anilist=" + id + "&id=" + mal + "&page=" + page + (fast ? "&fast=1" : ""), { signal: AbortSignal.timeout(12000) })
+  const request = fetch(publicApiUrl("/api/episode-metadata?anilist=" + id + "&id=" + mal + "&page=" + page + (fast ? "&fast=1" : "")), { credentials:"omit", signal: AbortSignal.timeout(12000) })
     .then(async response => {
       if (!response.ok) throw Error("Metadata unavailable")
       const items = (await response.json()).episodes
