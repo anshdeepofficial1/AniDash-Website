@@ -11,6 +11,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
       - run: node --test tests/cloudflare-adapter.test.js tests/cloudflare-backend.test.js
       - run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/anidashgo-worker
