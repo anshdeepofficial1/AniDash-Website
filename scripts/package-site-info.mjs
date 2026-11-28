@@ -1,7 +1,8 @@
 import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {resolve} from "node:path";
 const out=resolve("seanime-web/out");
-const site="https://anidashgo.vercel.app";
+const site=process.env.ANIDASH_WEB_ORIGIN||"https://anidashgo.vercel.app";
+if(new URL(site).protocol!=="https:"||new URL(site).origin!==site)throw Error("ANIDASH_WEB_ORIGIN must be a clean HTTPS origin");
 const repo="https://github.com/anshdeepofficial1/AniDash-Website";
 const developer="https://anshdeepofficial1.vercel.app";
 const android="https://github.com/anshdeepofficial1/AniDash/releases/latest";
