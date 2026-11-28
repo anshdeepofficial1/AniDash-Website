@@ -101,3 +101,24 @@ test("Gigi's verified redirect to vidcache.net stays within the safe host list",
     globalThis.fetch = oldFetch;
   }
 });
+
+test("relay emergency stop returns before any upstream fetch", async () => {
+  const oldFetch=globalThis.fetch, oldFlag=process.env.ANIDASH_DISABLE_MEDIA_RELAY;
+  let fetches=0;
+  process.env.ANIDASH_DISABLE_MEDIA_RELAY="1";
+  globalThis.fetch=async()=>{fetches++;throw new Error("Unexpected upstream fetch")};
+  try {
+    for(const method of ["GET","HEAD"]){
+      const res=response();
+      await mediaProxy({method,query:{url:"https://example.com/video.mp4"},headers:{}},res);
+      assert.equal(res.statusCode,503);
+      assert.equal(res.body.code,"MEDIA_RELAY_DISABLED");
+      assert.equal(res.headers["cache-control"],"no-store");
+    }
+    assert.equal(fetches,0);
+  } finally {
+    globalThis.fetch=oldFetch;
+    if(oldFlag===undefined)delete process.env.ANIDASH_DISABLE_MEDIA_RELAY;
+    else process.env.ANIDASH_DISABLE_MEDIA_RELAY=oldFlag;
+  }
+});
