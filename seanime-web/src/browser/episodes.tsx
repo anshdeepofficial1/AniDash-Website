@@ -38,6 +38,15 @@ type StreamSource = {
   isDub?: boolean
 }
 
+
+// Avoid downloading unseen episodes through our metered Vercel relay.
+function isSiteMediaRelay(raw: string) {
+  try {
+    const url = new URL(raw, window.location.origin)
+    return url.origin === window.location.origin && url.pathname === "/api/media"
+  } catch { return false }
+}
+
 type StreamTrack = { url?: string; file?: string; src?: string; lang?: string; label?: string; language?: string; kind?: string; type?: string }
 type CaptionFile = { id: string; url: string; label: string; language: string }
 type CaptionOption = { id: string; index: number; label: string; language: string }
@@ -394,6 +403,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const [autoSkip, setAutoSkip] = React.useState(initial.preferences?.playerAutoSkip !== false)
   const [autoNext, setAutoNext] = React.useState(initial.preferences?.playerAutoNext !== false)
   const [nextReady,setNextReady]=React.useState(false)
+  const [nextDeferred,setNextDeferred]=React.useState(false)
   const [nextCount,setNextCount]=React.useState(3)
   const [nextCanceled,setNextCanceled]=React.useState(false)
   const [nextFailed,setNextFailed]=React.useState(false)
@@ -499,7 +509,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     setStreams([])
     setTracks([])
     setSegments(EMPTY_SEGMENTS)
-    setNextReady(false);setNextCount(3);setNextCanceled(false);setNextFailed(false);setEpisodeEnded(false);setSuggestions([]);transitioned.current=false
+    setNextReady(false);setNextDeferred(false);setNextCount(3);setNextCanceled(false);setNextFailed(false);setEpisodeEnded(false);setSuggestions([]);transitioned.current=false
     setSelected(next)
     setNavigatorPage(Math.max(1, Math.ceil((next || 1) / 100)))
     setNavigatorJump("")
@@ -699,7 +709,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   React.useEffect(()=>{
     if(!watchMode||!warmWindow||selected>=total||!autoNext||requireHindi||activeStream?.type==="embed")return
     const controller=new AbortController()
-    setNextReady(false);setNextFailed(false)
+    setNextReady(false);setNextDeferred(false);setNextFailed(false)
     const urls=streamUrlsFor(entry.mediaId,m.idMal||"",selected+1,audio,selectedServer||DEFAULT_SERVER,[m.title?.english,m.title?.romaji].filter(Boolean) as string[],{year:m.seasonYear||m.startDate?.year,eps:m.episodes,fmt:m.format})
     async function prepare(){
       const pending=urls.map((url,index)=>cachedJson(url).then(data=>({index,data})))
@@ -707,7 +717,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       while(remaining.size&&!controller.signal.aborted){
         const {index,data}=await Promise.race([...remaining].map(i=>pending[i]));remaining.delete(index)
         const candidates=(data?.sources||[]).filter((src:StreamSource)=>src.url&&src.type!=="embed")
-        for(const source of candidates.slice(0,2)){
+        if(controller.signal.aborted)return
+        if(candidates.some((src:StreamSource)=>isSiteMediaRelay(src.url)))setNextDeferred(true)
+        for(const source of candidates.filter((src:StreamSource)=>!isSiteMediaRelay(src.url)).slice(0,2)){
           if(controller.signal.aborted)return
           if(await prepareEpisode(source,controller.signal)){
             if(controller.signal.aborted)return
@@ -723,8 +735,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   },[watchMode,warmWindow,selected,total,audio,selectedServer,autoNext,requireHindi,activeStream?.type,warmRevision])
   React.useEffect(()=>{if(!nextReady)return;const timer=window.setTimeout(()=>{setNextReady(false);setWarmRevision(v=>v+1)},Math.max(0,38000-(Date.now()-(warmNext.current?.at||Date.now()))));return()=>clearTimeout(timer)},[nextReady,selected,audio,selectedServer])
   const showNext=watchMode&&autoNext&&selected<total&&!nextCanceled&&!requireHindi&&activeStream?.type!=="embed"&&(nearEnd||episodeEnded)
+  const nextCanStart=nextReady||(episodeEnded&&nextDeferred)
   React.useEffect(()=>{
-    if(!showNext||!nextReady||(!isPlaying&&!episodeEnded)||transitioned.current){setNextCount(3);return}
+    if(!showNext||!nextCanStart||(!isPlaying&&!episodeEnded)||transitioned.current){setNextCount(3);return}
     setNextCount(3)
     const start=Date.now()
     const interval=window.setInterval(()=>{
@@ -733,7 +746,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       if(left===0&&!transitioned.current){transitioned.current=true;clearInterval(interval);record(true,true);openEpisode(selected+1,true)}
     },100)
     return()=>clearInterval(interval)
-  },[showNext,nextReady,isPlaying,episodeEnded,selected])
+  },[showNext,nextCanStart,isPlaying,episodeEnded,selected])
   React.useEffect(()=>{
     if(!watchMode||selected!==total||m.status!=="FINISHED"||(!warmWindow&&!episodeEnded))return
     let live=true
@@ -2095,9 +2108,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
               ))}
             </video>
             {showNext&&<div role="status" className="absolute bottom-16 right-3 sm:bottom-20 sm:right-6 z-[35] w-[min(90%,340px)] rounded-xl border border-white/20 bg-neutral-950/95 p-3 text-white shadow-2xl cursor-auto">
-              <div className="flex items-center gap-3">{(metadata[selected+1]?.image||m.bannerImage)&&<img src={metadata[selected+1]?.image||m.bannerImage} alt="" className="h-14 w-24 shrink-0 rounded object-cover"/>}<div className="min-w-0"><p className="text-xs font-medium text-neutral-400">Up next · Episode {selected+1}</p><p className="text-sm font-semibold">{nextReady?(isPlaying||episodeEnded?"Your next episode is starting in "+nextCount+" seconds":"Next episode ready"):nextFailed?"Next episode needs another attempt":"Preparing your next episode…"}</p></div></div>
+              <div className="flex items-center gap-3">{(metadata[selected+1]?.image||m.bannerImage)&&<img src={metadata[selected+1]?.image||m.bannerImage} alt="" className="h-14 w-24 shrink-0 rounded object-cover"/>}<div className="min-w-0"><p className="text-xs font-medium text-neutral-400">Up next · Episode {selected+1}</p><p className="text-sm font-semibold">{nextCanStart?(isPlaying||episodeEnded?"Your next episode is starting in "+nextCount+" seconds":"Next episode ready"):nextDeferred?"Next episode will load when this one ends":nextFailed?"Next episode needs another attempt":"Preparing your next episode…"}</p></div></div>
               <div className="mt-3 flex gap-2"><button type="button" className="flex-1 rounded-md bg-white py-2 text-xs font-semibold text-black" onClick={()=>{if(transitioned.current)return;transitioned.current=true;record(true,true);openEpisode(selected+1,true)}}>Play now</button>{nextFailed&&<button type="button" className="rounded-md border border-white/30 px-2 py-2 text-xs" onClick={()=>setWarmRevision(v=>v+1)}>Retry</button>}<button type="button" className="rounded-md border border-white/30 px-3 py-2 text-xs" onClick={()=>setNextCanceled(true)}>Cancel</button></div>
-              {nextReady&&<div className="mt-2 h-1 overflow-hidden rounded bg-white/20"><div className="h-full bg-white transition-all" style={{width:(nextCount/3*100)+"%"}}/></div>}
+              {nextCanStart&&<div className="mt-2 h-1 overflow-hidden rounded bg-white/20"><div className="h-full bg-white transition-all" style={{width:(nextCount/3*100)+"%"}}/></div>}
             </div>}
             {episodeEnded&&selected===total&&m.status==="FINISHED"&&suggestions.length>0&&<div className="absolute inset-0 z-[35] flex flex-col justify-center gap-3 overflow-y-auto bg-black/90 p-4 text-white sm:p-8"><div><p className="text-xs text-neutral-400">Series completed</p><h2 className="text-lg font-bold sm:text-2xl">Watch something next</h2></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{suggestions.map(item=><button type="button" key={item.id} onClick={()=>router.push("/entry?id="+item.id)} className="min-w-0 text-left"><img src={item.bannerImage||item.coverImage?.large} alt="" className="aspect-video w-full rounded-lg object-cover"/><p className="mt-1 line-clamp-2 text-xs font-semibold">{item.title?.english||item.title?.userPreferred||item.title?.romaji}</p></button>)}</div><button type="button" className="self-start rounded border px-3 py-1 text-xs" onClick={()=>setEpisodeEnded(false)}>Dismiss</button></div>}
             {(controlsVisible || playerMenu) && (
