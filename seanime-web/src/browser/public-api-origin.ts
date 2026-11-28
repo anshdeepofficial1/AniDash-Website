@@ -5,5 +5,5 @@ export function publicApiUrl(path:string):string{
  if(!path.startsWith("/")||path.startsWith("//"))return path;
  const url=new URL(path,window.location.origin);
  if(url.origin!==window.location.origin||!publicPaths.has(url.pathname))return path;
- return "https://anidashgo.pages.dev"+url.pathname+url.search;
+ return "https://anidashgo-api.mirrornetflix506-f44.workers.dev"+url.pathname+url.search;
 }
