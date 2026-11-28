@@ -324,44 +324,24 @@
   },
   "rewrites": [
     {
-      "source": "/api/device-pair/devices/:deviceId",
-      "destination": "/api/auth-config?pair=device-revoke&deviceId=:deviceId"
+      "source": "/api/device-pair/:path*",
+      "destination": "https://anidashgo.pages.dev/api/device-pair/:path*"
     },
     {
-      "source": "/api/device-pair/devices",
-      "destination": "/api/auth-config?pair=devices"
+      "source": "/api/auth-config",
+      "destination": "https://anidashgo.pages.dev/api/auth-config"
     },
     {
-      "source": "/api/device-pair/management",
-      "destination": "/api/auth-config?pair=management"
+      "source": "/api/mal-config",
+      "destination": "https://anidashgo.pages.dev/api/mal-config"
     },
     {
-      "source": "/api/device-pair/create",
-      "destination": "/api/auth-config?pair=create"
+      "source": "/api/mal-token",
+      "destination": "https://anidashgo.pages.dev/api/mal-token"
     },
     {
-      "source": "/api/device-pair/session",
-      "destination": "/api/auth-config?pair=session"
-    },
-    {
-      "source": "/api/device-pair/approve",
-      "destination": "/api/auth-config?pair=approve"
-    },
-    {
-      "source": "/api/device-pair/status",
-      "destination": "/api/auth-config?pair=status"
-    },
-    {
-      "source": "/api/device-pair/account",
-      "destination": "/api/auth-config?pair=account"
-    },
-    {
-      "source": "/api/device-pair/anilist",
-      "destination": "/api/auth-config?pair=anilist"
-    },
-    {
-      "source": "/api/device-pair/logout",
-      "destination": "/api/auth-config?pair=logout"
+      "source": "/api/mal-data",
+      "destination": "https://anidashgo.pages.dev/api/mal-data"
     },
     {
       "source": "/home",
