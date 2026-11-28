@@ -1,0 +1,33 @@
+name: Hybrid public API verification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'seanime-web/src/browser/public-api-origin.ts'
+      - 'seanime-web/src/browser/episode-metadata-cache.ts'
+      - '.github/workflows/hybrid-public-api.yml'
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deployed Worker, metadata and browser CORS
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          const origin='https://anidashgo.vercel.app'
+          const backend='https://anidashgo-api.mirrornetflix506-f44.workers.dev'
+          const headers={Origin:origin}
+          const health=await fetch(backend+'/api/health',{headers,signal:AbortSignal.timeout(15000)})
+          assert.equal(health.status,200)
+          assert.equal(health.headers.get('x-anidash-backend'),'cloudflare-worker')
+          assert.equal(health.headers.get('access-control-allow-origin'),origin)
+          assert.equal(health.headers.get('access-control-allow-credentials'),null)
+          assert.equal((await health.json()).ok,true)
+          const episodes=await fetch(backend+'/api/episode-metadata?anilist=21&id=21&page=1&fast=1',{headers,signal:AbortSignal.timeout(25000)})
+          assert.equal(episodes.status,200)
+          assert.equal(episodes.headers.get('access-control-allow-origin'),origin)
+          const data=await episodes.json()
+          assert.ok(Array.isArray(data.episodes)&&data.episodes.length>0)
+          console.log('Worker health, frontend CORS and real episode metadata passed')
+          JS
