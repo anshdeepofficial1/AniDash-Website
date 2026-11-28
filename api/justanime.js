@@ -457,17 +457,22 @@ async function streams(req, animeId, episode, server, category) {
   // really returned a stream for the requested audio language. Do not show a
   // server just because its ID exists in SERVER_OPTIONS.
   const results = new Array(endpoints.length);
+  let announceFirst;
+  const firstSuccess = new Promise(resolve => { announceFirst = resolve; });
   const requests = endpoints.map((endpoint, index) =>
     tryEndpoint(endpoint).then(
-      value => { results[index] = { value }; },
+      value => { results[index] = { value }; announceFirst(); },
       error => { results[index] = { error: error?.message || String(error) }; }
     )
   );
   const allFinished = Promise.all(requests);
-  // A brief discovery window gives fast mirrors a chance to appear without
-  // forcing the user to wait for every unreachable upstream.
+  // Start playback fast: as soon as ONE server returns a stream, give the other
+  // mirrors only a short window (700 ms) to join the list instead of waiting for
+  // every slow or dead upstream. With no success yet, wait up to 4.2 s, then
+  // keep waiting below until every bounded request settles.
   await Promise.race([
     allFinished,
+    firstSuccess.then(() => new Promise(resolve => setTimeout(resolve, 700))),
     new Promise(resolve => setTimeout(resolve, 4200))
   ]);
   if (!results.some(result => result?.value?.sources?.length)) {

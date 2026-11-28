@@ -662,7 +662,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         // default), but a slow or dead provider never holds playback back: whoever answers first plays.
         const tagged = jobs.map((job, index) => job.then(data => ({ index, data })))
         const remaining = new Set(tagged.map((_, index) => index))
-        const grace = new Promise<null>(resolve => window.setTimeout(() => resolve(null), 2500))
+        const grace = new Promise<null>(resolve => window.setTimeout(() => resolve(null), 1200))
         const first = await Promise.race([tagged[0], grace])
         if (first) { remaining.delete(0); add(first.data) }
         while (remaining.size) {
@@ -853,11 +853,14 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         loader: episodeLoader(false),
         enableWorker: true,
         lowLatencyMode: false,
+        startFragPrefetch: true,
         manifestLoadingMaxRetry: 2,
+        manifestLoadingRetryDelay: 400,
         levelLoadingMaxRetry: 3,
+        levelLoadingRetryDelay: 400,
         fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 800,
-        manifestLoadingTimeOut: 10000,
+        fragLoadingRetryDelay: 600,
+        manifestLoadingTimeOut: 8000,
         fragLoadingTimeOut: 30000
       })
       hlsInstance.current = hls
