@@ -48,7 +48,8 @@ async function dispatch({request}) {
  // Only trust the platform-generated connecting IP, never client forwarding headers.
  delete headers["x-vercel-forwarded-for"];
  delete headers["x-forwarded-for"];
- // Vercel account-only rewrites preserve the exact original browser Origin.\n headers.host=request.headers.get("origin")===frontend?new URL(frontend).host:url.host;
+ // Vercel account-only rewrites preserve the exact original browser Origin.
+ headers.host=request.headers.get("origin")===frontend?new URL(frontend).host:url.host;
  headers["x-forwarded-for"]=request.headers.get("cf-connecting-ip")||"unknown";
  let body;
  if(!["GET","HEAD"].includes(request.method)){
