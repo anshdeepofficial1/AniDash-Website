@@ -1,0 +1,4 @@
+name = "anidashgo"
+pages_build_output_dir = "./seanime-web/out"
+compatibility_date = "2026-11-28"
+compatibility_flags = ["nodejs_compat"]
