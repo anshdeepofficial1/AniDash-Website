@@ -13,6 +13,7 @@ UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, DEVICE_PAIR_ENCRYPTION_KEY.
 Alternatively use existing KV_REST_API_URL and KV_REST_API_TOKEN if those were used.
 Do not rotate the encryption key without a session migration plan.
 
+Set ANIDASH_WEB_ORIGIN to the actual HTTPS Pages production origin (no trailing slash), in both the build environment and Functions runtime. For example, https://anidashgo.pages.dev if that name is available.
 Update tracker OAuth callback registrations to the actual new Pages URL. Browser cookies/localStorage cannot automatically move between origins. Existing Android releases may have the old Vercel pairing hostname hardcoded; validate and update Android separately before claiming pairing parity.
 
 This migration intentionally does not relay third-party video or HLS playlists/segments through Cloudflare. Existing provider code stays intact on GitHub. Authorized playback delivery must be configured and tested separately under the applicable service and content terms.
