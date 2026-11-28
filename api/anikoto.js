@@ -1,3 +1,4 @@
+import { signedMediaUrl } from "../server/media-sign.js";
 const DEFAULT_SITE_BASES = [
   // The hosts the AniDash app itself uses.
   "https://animepahe.pw",
@@ -300,6 +301,8 @@ function mediaUrl(req, raw, isHls, playbackHeaders = {}) {
       }
     }
     const headerParam = Object.keys(safeHeaders).length ? "&headers=" + encodeURIComponent(JSON.stringify(safeHeaders)) : "";
+    const signed = signedMediaUrl(target.toString(), isHls, safeHeaders);
+    if (signed) return signed;
     return proto + "://" + host + "/api/media?url=" + encodeURIComponent(target.toString()) + "&hls=" + (isHls ? "1" : "0") + headerParam;
   } catch {
     return String(raw || "");

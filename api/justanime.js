@@ -1,3 +1,4 @@
+import { signedMediaUrl } from "../server/media-sign.js";
 import { animetsuStreams } from "../server/animetsu.js";
 import { hindiHandler } from "../server/hindi.js";
 import { titleLogoHandler } from "../server/title-logo.js";
@@ -300,6 +301,8 @@ function mediaUrl(req, raw, isHls, playbackHeaders = {}) {
     const headerParam = useNativeJustAnimeProxy || !Object.keys(safeHeaders).length
       ? ""
       : "&headers=" + encodeURIComponent(JSON.stringify(safeHeaders));
+    const signed = signedMediaUrl(mediaTarget, isHls, useNativeJustAnimeProxy ? {} : safeHeaders);
+    if (signed) return signed;
     return proto + "://" + host + "/api/media?url=" + encodeURIComponent(mediaTarget) +
       "&hls=" + (isHls ? "1" : "0") + headerParam;
   } catch {
