@@ -33,7 +33,12 @@ public class MainActivity extends Activity {
             while ((n = in.read(b)) != -1) out.write(b, 0, n);
             tvScript = out.toString("UTF-8");
         } catch (Exception ex) { android.util.Log.e("AniDashTV", "TV script load failed", ex); }
-        web = new WebView(this);
+        try { web = new WebView(this); } catch (RuntimeException ex) {
+            new AlertDialog.Builder(this).setTitle("WebView unavailable")
+                .setMessage("This device does not provide a usable Android System WebView. Open AniDash Go in the Jio browser instead.")
+                .setPositiveButton("Close", (d,w) -> finish()).setCancelable(false).show();
+            return;
+        }
         web.setBackgroundColor(0xff101713);
         web.setFocusable(true);
         web.setFocusableInTouchMode(true);
@@ -69,6 +74,15 @@ public class MainActivity extends Activity {
             @Override public void onPageFinished(WebView v, String url) {
                 if (trusted(Uri.parse(url))) v.evaluateJavascript(tvScript, null);
                 v.requestFocus();
+            }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                if (full != null) exitVideo();
+                root.removeView(v); v.destroy(); web = null;
+                new AlertDialog.Builder(MainActivity.this).setTitle("WebView stopped")
+                    .setMessage("The TV browser engine ran out of resources or stopped. Reopen AniDash to retry.")
+                    .setPositiveButton("Reopen", (d,w) -> recreate())
+                    .setNegativeButton("Close", (d,w) -> finish()).setCancelable(false).show();
+                return true;
             }
             @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame()) new AlertDialog.Builder(MainActivity.this)
@@ -115,13 +129,14 @@ public class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if (full != null) { exitVideo(); return; }
+        if (web == null) { finish(); return; }
         if (web.canGoBack()) web.goBack();
         else new AlertDialog.Builder(this).setTitle("Exit AniDash Go TV?")
             .setPositiveButton("Exit", (d,w) -> finish())
             .setNegativeButton("Stay", null).show();
     }
-    @Override protected void onSaveInstanceState(Bundle b) { web.saveState(b); super.onSaveInstanceState(b); }
-    @Override protected void onPause() { web.onPause(); super.onPause(); }
+    @Override protected void onSaveInstanceState(Bundle b) { if (web != null) web.saveState(b); super.onSaveInstanceState(b); }
+    @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
-    @Override protected void onDestroy() { if (full != null) exitVideo(); root.removeView(web); web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (full != null) exitVideo(); if (web != null) { root.removeView(web); web.destroy(); } super.onDestroy(); }
 }
