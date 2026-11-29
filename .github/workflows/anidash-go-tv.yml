@@ -45,7 +45,7 @@ jobs:
           PY
           "$BT/aapt2" compile --dir "$OUT/res" -o "$OUT/resources.zip"
           "$BT/aapt2" link -I "$SDK" --manifest "$OUT/AndroidManifest.xml" --min-sdk-version 23 --target-sdk-version 34 -A "$OUT/assets" -o "$OUT/unsigned.apk" "$OUT/resources.zip"
-          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$SDK" -d "$OUT/classes" $(find "$SRC/java" -name '*.java')
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$SDK" -d "$OUT/classes" $(find "$SRC/java" -name '*.java')
           jar cf "$OUT/classes.jar" -C "$OUT/classes" .
           "$BT/d8" --release --min-api 23 --lib "$SDK" --output "$OUT/dex" "$OUT/classes.jar"
           (cd "$OUT/dex" && zip -j "$OUT/unsigned.apk" classes*.dex)
