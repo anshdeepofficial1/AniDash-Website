@@ -6,6 +6,9 @@ on:
       - 'tv/**'
       - 'icons/anidash-icon.png'
       - '.github/workflows/anidash-go-tv.yml'
+  pull_request:
+    branches: [main]
+    paths: ['tv/**', '.github/workflows/anidash-go-tv.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,10 +32,14 @@ jobs:
       - name: Build test APK
         working-directory: tv
         run: gradle --no-daemon :app:assembleDebug
+      - name: Verify package and APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging tv/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose tv/app/build/outputs/apk/debug/app-debug.apk
       - name: Prepare APK
-        run: cp tv/app/build/outputs/apk/debug/app-debug.apk AniDash-Go-TV-0.1.0-test.apk
+        run: cp tv/app/build/outputs/apk/debug/app-debug.apk AniDash-Go-TV-0.1.1-test.apk
       - uses: actions/upload-artifact@v4
         with:
           name: AniDash-Go-TV-test
-          path: AniDash-Go-TV-0.1.0-test.apk
+          path: AniDash-Go-TV-0.1.1-test.apk
           if-no-files-found: error
