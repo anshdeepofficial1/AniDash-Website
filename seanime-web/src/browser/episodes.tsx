@@ -749,8 +749,11 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const showNext=watchMode&&autoNext&&selected<total&&!nextCanceled&&!requireHindi&&activeStream?.type!=="embed"&&(nearEnd||episodeEnded)
   // A relayed stream is resolved but intentionally not pre-downloaded (saves relay requests); it is still ready to start, so the 3-second countdown must run.
   const nextCanStart=nextReady||nextDeferred
+  // Resolve early, but do not skip actual story or a post-credit scene.
+  const terminalOutro=!!outro&&autoSkip&&outro.end>=duration-1&&currentTime>=outro.start&&currentTime<outro.end
+  const countdownAllowed=episodeEnded||terminalOutro
   React.useEffect(()=>{
-    if(!showNext||!nextCanStart||(!isPlaying&&!episodeEnded)||transitioned.current){setNextCount(3);return}
+    if(!showNext||!nextCanStart||!countdownAllowed||(!isPlaying&&!episodeEnded)||transitioned.current){setNextCount(3);return}
     setNextCount(3)
     const start=Date.now()
     const interval=window.setInterval(()=>{
@@ -759,7 +762,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       if(left===0&&!transitioned.current){transitioned.current=true;clearInterval(interval);record(true,true);openEpisode(selected+1,true)}
     },100)
     return()=>clearInterval(interval)
-  },[showNext,nextCanStart,isPlaying,episodeEnded,selected])
+  },[showNext,nextCanStart,countdownAllowed,isPlaying,episodeEnded,selected])
   React.useEffect(()=>{
     if(!watchMode||selected!==total||m.status!=="FINISHED"||(!warmWindow&&!episodeEnded))return
     let live=true
@@ -2148,9 +2151,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
               ))}
             </video>
             {showNext&&<div role="status" className="absolute bottom-16 right-3 sm:bottom-20 sm:right-6 z-[35] w-[min(90%,340px)] rounded-xl border border-white/20 bg-neutral-950/95 p-3 text-white shadow-2xl cursor-auto">
-              <div className="flex items-center gap-3">{(metadata[selected+1]?.image||m.bannerImage)&&<img src={metadata[selected+1]?.image||m.bannerImage} alt="" className="h-14 w-24 shrink-0 rounded object-cover"/>}<div className="min-w-0"><p className="text-xs font-medium text-neutral-400">Up next · Episode {selected+1}</p><p className="text-sm font-semibold">{nextCanStart?(isPlaying||episodeEnded?"Your next episode is starting in "+nextCount+" seconds":"Next episode ready"):nextFailed?"Next episode needs another attempt":"Preparing your next episode…"}</p></div></div>
-              <div className="mt-3 flex gap-2"><button type="button" className="flex-1 rounded-md bg-white py-2 text-xs font-semibold text-black" onClick={()=>{if(transitioned.current)return;transitioned.current=true;record(true,true);openEpisode(selected+1,true)}}>Play now</button>{nextFailed&&<button type="button" className="rounded-md border border-white/30 px-2 py-2 text-xs" onClick={()=>setWarmRevision(v=>v+1)}>Retry</button>}<button type="button" className="rounded-md border border-white/30 px-3 py-2 text-xs" onClick={()=>setNextCanceled(true)}>Cancel</button></div>
-              {nextCanStart&&<div className="mt-2 h-1 overflow-hidden rounded bg-white/20"><div className="h-full bg-white transition-all" style={{width:(nextCount/3*100)+"%"}}/></div>}
+              <div className="flex items-center gap-3">{(metadata[selected+1]?.image||m.bannerImage)&&<img src={metadata[selected+1]?.image||m.bannerImage} alt="" className="h-14 w-24 shrink-0 rounded object-cover"/>}<div className="min-w-0"><p className="text-xs font-medium text-neutral-400">Up next · Episode {selected+1}</p><p className="text-sm font-semibold">{nextCanStart?(countdownAllowed&&(isPlaying||episodeEnded)?"Your next episode is starting in "+nextCount+" seconds":"Next episode ready · playing current episode"):nextFailed?"Next episode needs another attempt":"Preparing your next episode…"}</p></div></div>
+              <div className="mt-3 flex gap-2"><button type="button" className="flex-1 rounded-md bg-white py-2 text-xs font-semibold text-black" onClick={()=>{if(transitioned.current)return;transitioned.current=true;record(true,true);openEpisode(selected+1,true)}}>Play now</button>{nextFailed&&!nextCanStart&&<button type="button" className="rounded-md border border-white/30 px-2 py-2 text-xs" onClick={()=>setWarmRevision(v=>v+1)}>Retry</button>}<button type="button" className="rounded-md border border-white/30 px-3 py-2 text-xs" onClick={()=>setNextCanceled(true)}>Cancel</button></div>
+              {nextCanStart&&countdownAllowed&&<div className="mt-2 h-1 overflow-hidden rounded bg-white/20"><div className="h-full bg-white transition-all" style={{width:(nextCount/3*100)+"%"}}/></div>}
             </div>}
             {episodeEnded&&selected===total&&m.status==="FINISHED"&&suggestions.length>0&&<div className="absolute inset-0 z-[35] flex flex-col justify-center gap-3 overflow-y-auto bg-black/90 p-4 text-white sm:p-8"><div><p className="text-xs text-neutral-400">Series completed</p><h2 className="text-lg font-bold sm:text-2xl">Watch something next</h2></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{suggestions.map(item=><button type="button" key={item.id} onClick={()=>router.push("/entry?id="+item.id)} className="min-w-0 text-left"><img src={item.bannerImage||item.coverImage?.large} alt="" className="aspect-video w-full rounded-lg object-cover"/><p className="mt-1 line-clamp-2 text-xs font-semibold">{item.title?.english||item.title?.userPreferred||item.title?.romaji}</p></button>)}</div><button type="button" className="self-start rounded border px-3 py-1 text-xs" onClick={()=>setEpisodeEnded(false)}>Dismiss</button></div>}
             {(controlsVisible || playerMenu) && (
