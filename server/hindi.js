@@ -112,7 +112,7 @@ async function resolveEpisodeUrl(series, opts) {
 export async function hindiHandler(req, res) {
   // Only a real hit is cached for long. An empty answer may come from a failed best-effort probe, so it
   // is re-checked after a minute instead of locking the language out for an hour.
-  const cache = hit => res.setHeader("Cache-Control", hit ? "public, s-maxage=3600, stale-while-revalidate=86400" : "public, s-maxage=60");
+  const cache = hit => res.setHeader("Cache-Control", hit ? "public, s-maxage=300, stale-while-revalidate=60" : "public, s-maxage=60");
   cache(false);
   if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
   const titles = [req.query.title, req.query.alt].map(x => String(x || "").slice(0, 150)).filter(Boolean);
