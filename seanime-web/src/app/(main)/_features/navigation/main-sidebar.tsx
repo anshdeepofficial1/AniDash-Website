@@ -27,7 +27,7 @@ import { HoverCard } from "@/components/ui/hover-card"
 import { Modal } from "@/components/ui/modal"
 import { VerticalMenu, VerticalMenuItem } from "@/components/ui/vertical-menu"
 import { openTab } from "@/lib/helpers/browser"
-import { usePathname, useRouter } from "@/lib/navigation"
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation"
 import { ANILIST_OAUTH_URL, ANILIST_PIN_URL } from "@/lib/server/config"
 import { TORRENT_CLIENT, TORRENT_PROVIDER } from "@/lib/server/settings"
 import { WSEvents } from "@/lib/server/ws-events"
@@ -167,6 +167,7 @@ function SidebarNavigation({ isCollapsed, containerRef }: { isCollapsed: boolean
     const ts = useThemeSettings()
     const router = useRouter()
     const pathname = usePathname()
+    const mangaView = useSearchParams().get("view") || "home"
     const serverStatus = useServerStatus()
 
     // Commands
@@ -415,7 +416,7 @@ function SidebarNavigation({ isCollapsed, containerRef }: { isCollapsed: boolean
                 itemChevronClass="hidden"
                 itemIconClass="transition-transform group-data-[state=open]/verticalMenu_parentItem:rotate-90"
                 items={[
-                    ...(serverStatus?.os==="browser"&&pathname.startsWith("/manga")?[{id:"manga-home",iconType:IoHomeOutline,name:"Manga Home",href:"/manga",isCurrent:pathname==="/manga"},{id:"manga-discover",iconType:LuCompass,name:"Explore Manga",href:"/manga?view=discover",isCurrent:false},{id:"manga-search",iconType:LuSearch,name:"Search Manga",href:"/manga?view=search",isCurrent:false},{id:"manga-list",iconType:LuBookOpen,name:"My Manga",href:"/manga?view=library",isCurrent:false}]:displayedPinnedItems),
+                    ...(serverStatus?.os==="browser"&&pathname.startsWith("/manga")?[{id:"manga-home",iconType:IoHomeOutline,name:"Manga Home",href:"/manga",isCurrent:mangaView==="home"},{id:"manga-discover",iconType:LuCompass,name:"Explore Manga",href:"/manga?view=discover",isCurrent:mangaView==="discover"},{id:"manga-search",iconType:LuSearch,name:"Search Manga",href:"/manga?view=search",isCurrent:mangaView==="search"},{id:"manga-list",iconType:LuBookOpen,name:"My Manga",href:"/manga?view=library",isCurrent:mangaView==="library"},{id:"manga-schedule",iconType:LuBookOpen,name:"Manga Schedule",href:"/manga?view=schedule",isCurrent:mangaView==="schedule"}]:displayedPinnedItems),
                     ...displayedPluginItems,
                     ...unpinnedMenuItems,
                     {
