@@ -20,7 +20,7 @@ export const ALLOWED_HOSTS = [
   "megacloud.blog", "megacloud.tv", "rapid-cloud.co", "rapid-cloud.ru",
   "vidnest.fun", "norami.top", "kryntal.top", "akirax.buzz", "vid-tube.site",
   "mega-cloud.top", "animetsu.cc", "animetsu.live", "animetsu.net",
-  "owocdn.top", "uwucdn.top", "padorupado.ru"
+  "owocdn.top", "uwucdn.top", "padorupado.ru", "roburnt10.store"
 ];
 const STREAM_PROXY_HOST = "neko.justanime.to";
 const MAX_TOKEN_LENGTH = 6000;
