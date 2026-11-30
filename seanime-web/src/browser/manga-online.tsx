@@ -48,10 +48,10 @@ async function loadChapters(mangaId: string): Promise<MdChapter[]> {
     for (const c of json.data || []) {
       const a = c.attributes || {}
       if (a.externalUrl || !(a.pages > 0)) continue
-      const value = Number(a.chapter)
+      const value = a.chapter == null ? NaN : Number(a.chapter)
       out.push({ id: c.id, number: a.chapter ?? "Oneshot", value: Number.isFinite(value) ? value : -1, title: a.title || "", volume: a.volume || "", pages: a.pages, at: a.readableAt || a.publishAt || "", lang: a.translatedLanguage || "en" })
     }
-    if (out.length >= (json.total || 0) || !(json.data || []).length) break
+    if (offset + (json.data || []).length >= (json.total || 0) || (json.data || []).length < 500) break
   }
   const seen = new Set<string>()
   return out.filter(c => (seen.has(c.number) ? false : (seen.add(c.number), true))).sort((a, b) => a.value - b.value)
@@ -102,7 +102,7 @@ async function atHome(chapterId: string): Promise<AtHome> {
 function Page({ src, index, onVisible, onFail }: { src: string; index: number; onVisible: (i: number) => void; onFail: () => void }) {
   const ref = React.useRef<HTMLDivElement>(null), [near, setNear] = React.useState(index < 3), [attempt, setAttempt] = React.useState(0), [failed, setFailed] = React.useState(false), [loaded, setLoaded] = React.useState(false)
   React.useEffect(() => { const el = ref.current; if (!el) return; const lazy = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) { setNear(true); lazy.disconnect() } }, { rootMargin: "1500px 0px" }); lazy.observe(el); return () => lazy.disconnect() }, [])
-  React.useEffect(() => { const el = ref.current; if (!el) return; const seen = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) onVisible(index) }, { rootMargin: "-40% 0px -40% 0px" }); seen.observe(el); return () => seen.disconnect() }, [index, onVisible])
+  React.useEffect(() => { const el = ref.current; if (!el) return; const seen = new IntersectionObserver(e => { if (loaded && e.some(x => x.isIntersecting)) onVisible(index) }, { rootMargin: "-40% 0px -40% 0px" }); seen.observe(el); return () => seen.disconnect() }, [index, onVisible, loaded])
   React.useEffect(() => { setFailed(false); setLoaded(false); setAttempt(0) }, [src])
   return <div ref={ref} id={"md-page-" + index} className="mx-auto flex min-h-[320px] w-full max-w-[900px] scroll-mt-32 items-center justify-center bg-neutral-950">
     {near && !failed && <img src={src} alt={"Page " + (index + 1)} decoding="async" onLoad={() => setLoaded(true)} onError={() => { if (attempt < 2) setTimeout(() => setAttempt(a => a + 1), 800 * (attempt + 1)); else { setFailed(true); onFail() } }} key={attempt} className={"h-auto w-full " + (loaded ? "" : "min-h-[320px]")} />}
@@ -115,11 +115,11 @@ export function OnlineReader({ media, chapterId }: { media: any; chapterId: stri
   const idx = list.findIndex(c => c.id === chapterId), chapter = list[idx], prev = idx > 0 ? list[idx - 1] : undefined, next = idx >= 0 ? list[idx + 1] : undefined
   const [saver, setSaver] = React.useState(() => { try { return localStorage.getItem("anidash.manga.data-saver") === "1" } catch { return false } })
   const [nonce, setNonce] = React.useState(0), [page, setPage] = React.useState(0)
-  const pages = useQuery({ queryKey: ["md-pages", chapterId, nonce], queryFn: () => atHome(chapterId), staleTime: 600000, retry: 1 })
+  const pages = useQuery({ queryKey: ["md-pages", chapterId, nonce], queryFn: () => atHome(chapterId), enabled: !!chapter, staleTime: 600000, retry: 1 })
   const files = pages.data ? (saver && pages.data.saver.length ? pages.data.saver : pages.data.data) : []
   const folder = saver && pages.data?.saver.length ? "data-saver" : "data"
   const total = files.length
-  const save = React.useCallback((n: number, complete = false) => { if (!total) return; const i = Math.max(0, Math.min(total - 1, n)); setPage(i); writeProgress(id, chapterId, { page: i, total, complete: complete || i >= total - 1, updatedAt: Date.now() }) }, [id, chapterId, total])
+  const save = React.useCallback((n: number, complete = false) => { if (!total) return; const i = Math.max(0, Math.min(total - 1, n)); setPage(i); writeProgress(id, chapterId, { page: i, total, complete: complete, updatedAt: Date.now() }) }, [id, chapterId, total])
   React.useEffect(() => { if (!total) return; const start = readProgress(id)[chapterId]; if (start && !start.complete && start.page > 0) { setTimeout(() => document.getElementById("md-page-" + start.page)?.scrollIntoView({ block: "start" }), 300) } else { window.scrollTo(0, 0) } }, [id, chapterId, total])
   const back = () => router.push("/manga?view=detail&id=" + id)
   const go = (c?: { id: string }) => c && router.push(href(id, c.id))
@@ -132,9 +132,9 @@ export function OnlineReader({ media, chapterId }: { media: any; chapterId: stri
       <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={saver} onChange={e => { setSaver(e.target.checked); try { localStorage.setItem("anidash.manga.data-saver", e.target.checked ? "1" : "0") } catch { /* ignore */ } }} />Data saver</label>
       {total > 1 && <select aria-label="Jump to page" value={page} onChange={e => { const n = Number(e.target.value); document.getElementById("md-page-" + n)?.scrollIntoView({ block: "start", behavior: "smooth" }); save(n) }} className="rounded border border-white/20 bg-neutral-900 p-1 text-xs">{files.map((_, i) => <option key={i} value={i}>Page {i + 1}</option>)}</select>}
     </header>
-    {pages.isPending ? <p role="status" className="p-6">Opening chapter…</p>
+    {chapters.isError ? <div className="p-6" role="alert">Unable to verify chapter. <button onClick={()=>chapters.refetch()} className="underline">Retry</button></div> : chapters.isPending ? <p role="status" className="p-6">Verifying chapter…</p> : !chapter ? <p role="alert" className="p-6">This chapter is not available for this title.</p> : pages.isPending ? <p role="status" className="p-6">Opening chapter…</p>
       : pages.isError ? <div className="p-6"><p role="alert" className="text-red-400">This chapter could not be loaded. {(pages.error as Error)?.message}</p><button type="button" className="mt-2 rounded border p-2" onClick={() => setNonce(n => n + 1)}>Try again</button></div>
       : <div>{files.map((file, i) => <Page key={chapterId + folder + file} src={`${pages.data!.base}/${folder}/${pages.data!.hash}/${file}`} index={i} onVisible={save} onFail={() => { /* individual page retry is offered in-place */ }} />)}
-        <div className="flex items-center justify-center gap-3 p-6">{next ? <button type="button" onClick={() => { save(total - 1, true); go(next) }} className="rounded-lg bg-white px-5 py-3 font-semibold text-black">Next chapter {next.number}</button> : <p className="text-white/60">You have reached the latest chapter.</p>}</div></div>}
+        <div className="flex items-center justify-center gap-3 p-6">{next ? <button type="button" onClick={() => { save(total - 1, true); go(next) }} className="rounded-lg bg-white px-5 py-3 font-semibold text-black">Next chapter {next.number}</button> : <button type="button" onClick={()=>save(total-1,true)} className="rounded-lg border px-5 py-3">Mark chapter as read</button>}</div></div>}
   </section>
 }

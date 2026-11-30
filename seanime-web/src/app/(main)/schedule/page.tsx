@@ -19,7 +19,7 @@ export default function Page(){
  function move(offset:number){const next=new Date(month.getFullYear(),month.getMonth()+offset,1);setMonth(next);const now=new Date();setSelected(next.getFullYear()===now.getFullYear()&&next.getMonth()===now.getMonth()?now:next)}
  function select(d:Date){setSelected(d);if(d.getMonth()!==month.getMonth()||d.getFullYear()!==month.getFullYear())setMonth(firstDay(d))}
  return <PageWrapper className="mx-auto max-w-6xl p-4 sm:p-8 space-y-5">
- <header><h1 className="flex items-center gap-3 text-2xl font-bold sm:text-3xl"><LuCalendarDays/>Release Schedule</h1><p className="mt-1 text-sm text-[--muted]">Select any date to see anime release times in your local time zone.</p></header>
+ <header><h1 className="flex items-center gap-3 text-2xl font-bold sm:text-3xl"><LuCalendarDays/>Anime Release Schedule</h1><p className="mt-1 text-sm text-[--muted]">Select any date to see anime release times in your local time zone.</p></header>
  <div className="flex flex-wrap gap-2"><button type="button" aria-pressed={!personal} onClick={()=>setPersonal(false)} className={"rounded-full border px-4 py-2 text-sm "+(!personal?"bg-white text-black":"")}>All releases</button><button type="button" aria-pressed={personal} onClick={()=>setPersonal(true)} className={"rounded-full border px-4 py-2 text-sm "+(personal?"bg-white text-black":"")}>My List</button></div>
  <div className="grid gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
  <section className="h-fit rounded-2xl border bg-[--paper] p-3 sm:p-5">
