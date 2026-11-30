@@ -456,6 +456,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   // A revision makes a freshly decoded frame available while the pointer stays still.
   void previewRevision
   const manualPlaybackIntent = React.useRef<"play" | "pause" | null>(null)
+  const startupBegan = React.useRef(0)
   const requestedEpisode = React.useRef<number | null>(null)
   const mountedMediaEpisode = React.useRef<number | null>(null)
   const playbackStarted = React.useRef(false)
@@ -687,6 +688,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       }
     }
 
+    startupBegan.current = Date.now()
     setSourceReport(null)
     failedStreams.current.clear()
     streamsRef.current = []
@@ -845,10 +847,12 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     const hasStarted = () => el.readyState >= 2 || el.currentTime > 0
     const startupWatchdog = window.setTimeout(() => {
       if (!live || mediaAccessDenied.current || hasStarted() || manualPlaybackIntent.current === "pause") return
-      if (advanceStream(activeStream.url, false)) return
+      // Total startup budget across all servers: 30 s, then stop and say so.
+      if (Date.now() - startupBegan.current < 30000 && advanceStream(activeStream.url, false)) return
+      hls?.stopLoad()
       setBuffering(false)
       setIsPlaying(false)
-      setError("This server is too slow to start right now. Try another server or SUB/DUB.")
+      setError("Playback could not start in time. Try another server or SUB/DUB.")
     }, 12000)
 
     const streamUrl = activeStream.url
