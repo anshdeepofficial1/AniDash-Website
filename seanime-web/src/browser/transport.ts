@@ -23,10 +23,30 @@ function save(s:any){s.updatedAt=Date.now();localStorage.setItem(STORAGE,JSON.st
 const fields="tags{name} id idMal siteUrl status season type format seasonYear bannerImage episodes synonyms isAdult countryOfOrigin meanScore averageScore description genres duration trailer{id site thumbnail} title{english native romaji userPreferred} coverImage{color extraLarge large medium} startDate{day month year} endDate{day month year} nextAiringEpisode{airingAt episode timeUntilAiring}"
 const mangaFields="id idMal siteUrl status type format bannerImage chapters volumes synonyms isAdult countryOfOrigin meanScore description genres title{english native romaji userPreferred} coverImage{color extraLarge large medium} startDate{day month year} endDate{day month year}"
 const mem=new Map<string,{at:number,value:any}>(),pending=new Map<string,Promise<any>>()
-async function gql(query:string,variables:any={}){
- const key=JSON.stringify([query,variables]),cached=mem.get(key);if(cached&&Date.now()-cached.at<240000)return cached.value;
- if(pending.has(key))return pending.get(key);
- const p=(async()=>{let r:Response=await fetch("https://graphql.anilist.co",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(15000)});for(let retry=0;r.status===429&&retry<3;retry++){const wait=Math.min(20,Math.max(2,Number(r.headers.get("Retry-After"))||4*(retry+1)));await new Promise(resolve=>setTimeout(resolve,wait*1000));r=await fetch("https://graphql.anilist.co",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(15000)})}const j=await r.json();if(!r.ok||j.errors||!j.data)throw new Error(r.status===429?"AniList is rate limited. Try again shortly.":j.errors?.[0]?.message||"AniList metadata unavailable");mem.set(key,{at:Date.now(),value:j.data});return j.data})().finally(()=>pending.delete(key));pending.set(key,p);return p
+let anilistRetryAt=0
+const waitFor=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))
+function retryAfterMs(r:Response){
+ const raw=r.headers.get("Retry-After")
+ const seconds=raw!==null&&raw.trim()!==""?Number(raw):NaN
+ const date=raw?Date.parse(raw):NaN
+ return Math.max(1000,Number.isFinite(seconds)?seconds*1000:Number.isFinite(date)?date-Date.now():60000)
+}
+function rateLimitError(){return new Error("AniList is rate limited. Retry in about "+Math.max(1,Math.ceil((anilistRetryAt-Date.now())/1000))+" seconds.")}
+async function gql(query:string,variables:any={},scheduleRetry=false){
+ const key=JSON.stringify([query,variables]),cached=mem.get(key);if(cached&&Date.now()-cached.at<240000)return cached.value
+ if(pending.has(key))return pending.get(key)
+ const p=(async()=>{
+  const deadline=Date.now()+20000
+  for(let attempt=0;attempt<=3;attempt++){
+   const delay=anilistRetryAt-Date.now()
+   if(delay>0){if(!scheduleRetry||Date.now()+delay>=deadline)throw rateLimitError();await waitFor(delay)}
+   const r=await fetch("https://graphql.anilist.co",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(15000)})
+   if(r.status===429){anilistRetryAt=Math.max(anilistRetryAt,Date.now()+retryAfterMs(r));if(!scheduleRetry||attempt===3||anilistRetryAt>=deadline)throw rateLimitError();continue}
+   const j=await r.json();if(!r.ok||j.errors||!j.data)throw new Error(j.errors?.[0]?.message||"AniList metadata unavailable")
+   mem.set(key,{at:Date.now(),value:j.data});return j.data
+  }
+  throw rateLimitError()
+ })().finally(()=>pending.delete(key));pending.set(key,p);return p
 }
 function settings(){const s=read();return {id:1,library:{torrentProvider:"none",libraryPath:"",enableManga:s.preferences?.showMangaTab!==false,enableOnlinestream:false,disableAnimeCardTrailers:false},torrent:{defaultTorrentClient:"none"},anilist:{blurAdultContent:true},mediaPlayer:{},nakama:{enabled:false},autoDownloader:{enabled:false}}}
 export function browserStatus(){return {os:"browser",clientDevice:"browser",clientPlatform:"web",clientUserAgent:navigator.userAgent,dataDir:"",version:webRelease.version,versionName:"AniDash Go",settings:settings(),themeSettings:{...THEME_DEFAULT_VALUES,id:1,...read().seanimeTheme},isOffline:false,anilistClientId:"",updating:false,isDesktopSidecar:false,disabledFeatures:["ManageExtensions","OpenInExplorer","TorrentStreaming","DebridStreaming","ManageDebrid","ManageAutoDownloader","ViewAutoDownloader","ManageNakama","PushRequests"],serverReady:true,serverHasPassword:false,showChangelogTour:"",user:w.AniDashAccount?.currentUser?.()?{viewer:w.AniDashAccount.currentUser(),token:"",isSimulated:false}:undefined}}
@@ -82,7 +102,7 @@ export async function browserScheduleRange(start:Date,end:Date,personal=false,co
  const ids=personal?(await combinedLists()).filter(g=>["CURRENT","PLANNING","REPEATING","PAUSED"].includes(g.status)).flatMap(g=>g.entries.map((e:any)=>e.media.id)):null
  if(ids&&!ids.length)return []
  // Fresh copy (20 min) is returned instantly; an older copy is the fallback when AniList is rate limited.
- const cacheKey=[personal?"mine"+ids!.length:"all",compact?"c":"f",start.getTime(),end.getTime()].join(":")
+ const cacheKey=[personal?"mine:"+[...new Set(ids)].sort((a,b)=>a-b).join(","):"all",compact?"c":"f",start.getTime(),end.getTime()].join(":")
  const cached=compact?scheduleCacheRead(cacheKey):null
  if(cached&&Date.now()-cached.at<20*60*1000)return cached.rows
  try{
@@ -92,14 +112,15 @@ export async function browserScheduleRange(start:Date,end:Date,personal=false,co
  const rows:any[]=[]
  // One page at a time: parallel bursts are what trigger AniList's rate limit.
  for(let page=1;page<=25;page++){
-  const result=await gql(query,{page,...variables})
+  const result=await gql(query,{page,...variables},true)
   rows.push(...(result.Page?.airingSchedules||[]).filter((x:any)=>showInAnimeDiscovery(x.media)))
   if(!result.Page?.pageInfo?.hasNextPage)break
+  if(page===25)throw new Error("The schedule is too large to retrieve completely. Select a specific date.")
  }
  const unique=[...new Map(rows.map(row=>[row.id,row])).values()].sort((a,b)=>a.airingAt-b.airingAt)
  if(compact)scheduleCacheWrite(cacheKey,unique)
  return unique
- }catch(error){if(cached)return cached.rows;throw error}
+ }catch(error){if(cached){const rows=cached.rows.slice();Object.defineProperty(rows,"stale",{value:true,enumerable:false});return rows}throw error}
 }
 export async function browserSchedule(personal=false,offset=0){const start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()+offset*7);const end=new Date(start);end.setDate(end.getDate()+7);return browserScheduleRange(start,end,personal)}
 export async function browserRecentReleases(){

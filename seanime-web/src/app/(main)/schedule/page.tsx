@@ -45,7 +45,7 @@ export default function Page() {
     const monthQuery = useQuery({
         queryKey: ["anidash-calendar-month-v3", personal, dateKey(month)],
         queryFn: () => browserScheduleRange(month, monthEnd, personal, true),
-        enabled: !day.isPending, retry: false, staleTime: 240000,
+        enabled: day.isSuccess, retry: false, staleTime: 240000,
     })
 
     const byDay = React.useMemo(() => {
@@ -59,7 +59,10 @@ export default function Page() {
     const maxCount = Math.max(1, ...[...byDay.values()].map(rows => rows.length))
 
     const chosen = dateKey(selected), today = dateKey(new Date())
-    const rows: Release[] = monthQuery.isSuccess ? (byDay.get(chosen) || []) : (day.data || [])
+    const rows: Release[] = day.isSuccess ? (day.data || []) : (byDay.get(chosen) || [])
+    const showingSaved = !!(day.isSuccess ? (day.data as any)?.stale : (monthQuery.data as any)?.stale)
+    const monthSaved = !!(monthQuery.data as any)?.stale
+    const loadingDay = day.isPending && !monthQuery.isSuccess
     const groups = React.useMemo(() => {
         const out: { hour: string; items: Release[] }[] = []
         for (const row of rows) {
@@ -81,12 +84,12 @@ export default function Page() {
     }
     function select(d: Date) { setSelected(d); if (d.getMonth() !== month.getMonth() || d.getFullYear() !== month.getFullYear()) setMonth(firstDay(d)) }
     function goToday() { const d = new Date(); setMonth(firstDay(d)); setSelected(d) }
-    const retry = () => { void day.refetch(); void monthQuery.refetch() }
+    const retry = () => { void day.refetch().then(result=>{if(result.isSuccess)void monthQuery.refetch()}) }
 
     return <PageWrapper className="mx-auto max-w-6xl space-y-5 p-4 sm:p-8">
         <header className="flex flex-wrap items-end justify-between gap-3">
             <div>
-                <h1 className="flex items-center gap-3 text-2xl font-bold sm:text-3xl"><LuCalendarDays />Release Schedule</h1>
+                <h1 className="flex items-center gap-3 text-2xl font-bold sm:text-3xl"><LuCalendarDays />Anime Release Schedule</h1>
                 <p className="mt-1 text-sm text-[--muted]">Pick a date to see episode release times in your local time zone.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -109,7 +112,7 @@ export default function Page() {
                 <div className="grid grid-cols-7 gap-1 text-center text-xs text-[--muted]">
                     {WEEKDAYS.map(d => <span key={d} className="py-2 font-medium">{d}</span>)}
                     {cells.map(d => {
-                        const key = dateKey(d), count = byDay.get(key)?.length || 0, inMonth = d.getMonth() === month.getMonth(), active = key === chosen
+                        const key = dateKey(d), count = key===chosen&&day.isSuccess?rows.length:byDay.get(key)?.length || 0, inMonth = d.getMonth() === month.getMonth(), active = key === chosen
                         const heat = count ? 0.08 + 0.22 * (count / maxCount) : 0
                         return <button type="button" key={key} onClick={() => select(d)} aria-pressed={active} aria-current={key === today ? "date" : undefined}
                             aria-label={d.toLocaleDateString(undefined, { dateStyle: "full" }) + (count ? ", " + count + " releases" : "")}
@@ -124,7 +127,7 @@ export default function Page() {
                 <div className="mt-4 min-h-5 text-xs text-[--muted]" aria-live="polite">
                     {monthQuery.isFetching ? <span role="status">Loading monthly counts…</span>
                         : monthQuery.isError ? <span role="alert">Monthly counts unavailable (AniList is busy). <button type="button" onClick={() => monthQuery.refetch()} className="underline">Retry</button></span>
-                            : monthQuery.isSuccess ? <span>{monthQuery.data.length} releases this month</span> : null}
+                            : monthQuery.isSuccess ? <span>{monthQuery.data.length} releases this month{monthSaved?" · saved data":""}</span> : null}
                 </div>
             </section>
 
@@ -132,15 +135,16 @@ export default function Page() {
                 <div className="mb-4 flex items-start justify-between gap-3">
                     <div>
                         <h2 className="text-lg font-semibold">{selected.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</h2>
-                        <p className="mt-1 text-sm text-[--muted]">{day.isPending ? "Loading release times…" : day.isError && !monthQuery.isSuccess ? "Release data unavailable" : rows.length + (rows.length === 1 ? " release" : " releases")}</p>
+                        <p className="mt-1 text-sm text-[--muted]">{loadingDay ? "Loading release times…" : day.isError && !monthQuery.isSuccess ? "Release data unavailable" : rows.length + (rows.length === 1 ? " release" : " releases")}</p>
                     </div>
-                    {(day.isFetching || monthQuery.isFetching) && <LuRefreshCw className="mt-1 size-4 animate-spin text-[--muted]" aria-hidden="true" />}
+                    {(day.isFetching || false) && <LuRefreshCw className="mt-1 size-4 animate-spin text-[--muted]" aria-hidden="true" />}
                 </div>
-                {day.isPending ? <Skeleton />
+                {showingSaved&&<p role="status" className="mb-3 text-xs text-amber-300">Showing saved releases. Live updates are temporarily unavailable.</p>}
+                {loadingDay ? <Skeleton />
                     : day.isError && !monthQuery.isSuccess ? <div role="alert" className="space-y-3 text-sm"><p>{(day.error as Error)?.message || "Unable to load the schedule."}</p><button type="button" onClick={retry} className="rounded-lg border px-4 py-2 hover:bg-[--subtle]">Try again</button></div>
                         : rows.length === 0 ? <p className="py-6 text-sm text-[--muted]">No confirmed releases for this date.</p>
                             : <div className="space-y-5">{groups.map(group => <div key={group.hour + group.items[0].id}>
-                                <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-[--muted]">{timeLabel(group.items[0].airingAt)}</h3>
+                                <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-[--muted]">{group.hour}</h3>
                                 <div className="divide-y divide-white/5">{group.items.map(a => { const st = status(a.airingAt, now); return <SeaLink key={a.id} href={"/entry?id=" + a.media.id} className="flex items-center gap-3 py-3 hover:bg-[--subtle]">
                                     <img src={a.media.coverImage?.large || a.media.coverImage?.medium} alt="" className="h-20 w-14 shrink-0 rounded-md object-cover" loading="lazy" />
                                     <div className="min-w-0 flex-1"><p className="line-clamp-2 font-semibold">{titleOf(a.media)}</p><p className="text-xs text-[--muted]">Episode {a.episode} · {timeLabel(a.airingAt)}</p></div>
