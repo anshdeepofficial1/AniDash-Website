@@ -2,7 +2,7 @@ import { RankedSection, SectionArrow } from "@/browser/ranked-shelf"
 import { PluginWebviewSlot } from "@/app/(main)/_features/plugin/webview/plugin-webviews"
 import { useServerStatus } from "@/app/(main)/_hooks/use-server-status"
 import { DiscoverPageHeader } from "@/app/(main)/discover/_components/discover-page-header"
-import { DiscoverAiringSchedule } from "@/app/(main)/discover/_containers/discover-airing-schedule"
+import SchedulePage from "@/app/(main)/schedule/page"
 import { DiscoverMissedSequelsSection } from "@/app/(main)/discover/_containers/discover-missed-sequels"
 import { DiscoverPastSeason, DiscoverThisSeason } from "@/app/(main)/discover/_containers/discover-popular"
 import { DiscoverTrending } from "@/app/(main)/discover/_containers/discover-trending"
@@ -149,7 +149,7 @@ export default function Page() {
                             },
                         }}
                     >
-                        <DiscoverAiringSchedule />
+                        <SchedulePage />
                     </PageWrapper>}
                     {pageType === "manga" && <PageWrapper
                         key="manga"
