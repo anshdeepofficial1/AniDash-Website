@@ -33,7 +33,7 @@ export function TopNavbar(props: TopNavbarProps) {
     const isOffline = serverStatus?.isOffline
     const ts = useThemeSettings()
 
-    if(serverStatus?.os==="browser"&&!isOffline)return <header data-top-navbar className="relative z-[80] flex min-h-16 items-center border-b border-white/10 px-4 sm:px-6"><WebHeader/></header>
+    if(serverStatus?.os==="browser"&&!isOffline)return <header data-top-navbar className="relative z-[80] flex min-h-16 items-center bg-transparent border-0 px-4 sm:px-6"><WebHeader/></header>
     return (
         <>
             <div

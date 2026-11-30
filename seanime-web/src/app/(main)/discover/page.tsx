@@ -2,7 +2,7 @@ import { RankedSection, SectionArrow } from "@/browser/ranked-shelf"
 import { PluginWebviewSlot } from "@/app/(main)/_features/plugin/webview/plugin-webviews"
 import { useServerStatus } from "@/app/(main)/_hooks/use-server-status"
 import { DiscoverPageHeader } from "@/app/(main)/discover/_components/discover-page-header"
-import { DiscoverAiringSchedule } from "@/app/(main)/discover/_containers/discover-airing-schedule"
+import SchedulePage from "@/app/(main)/schedule/page"
 import { DiscoverMissedSequelsSection } from "@/app/(main)/discover/_containers/discover-missed-sequels"
 import { DiscoverPastSeason, DiscoverThisSeason } from "@/app/(main)/discover/_containers/discover-popular"
 import { DiscoverTrending } from "@/app/(main)/discover/_containers/discover-trending"
@@ -29,8 +29,8 @@ export default function Page() {
 
 
     React.useEffect(() => {
-        if (searchType) {
-            setPageType(searchType as any)
+        if (searchType === "anime" || searchType === "schedule" || searchType === "manga") {
+            setPageType(searchType)
         }
     }, [searchParams])
 
@@ -57,8 +57,8 @@ export default function Page() {
                             triggerClass="px-4 py-2 h-full rounded-full border-transparent"
                             pillClass="rounded-full border-transparent"
                             items={[
-                                { name: "Anime", isCurrent: pageType === "anime", onClick: () => setPageType("anime") },
-                                { name: "Schedule", isCurrent: pageType === "schedule", onClick: () => setPageType("schedule") },
+                                { name: "Anime", isCurrent: pageType === "anime", onClick: () => { setPageType("anime"); router.replace("/discover?type=anime") } },
+                                { name: "Schedule", isCurrent: pageType === "schedule", onClick: () => { setPageType("schedule"); router.replace("/discover?type=schedule") } },
                                 ...(serverStatus?.settings?.library?.enableManga ? [{
                                     name: "Manga",
                                     isCurrent: pageType === "manga",
@@ -149,7 +149,7 @@ export default function Page() {
                             },
                         }}
                     >
-                        <DiscoverAiringSchedule />
+                        <SchedulePage />
                     </PageWrapper>}
                     {pageType === "manga" && <PageWrapper
                         key="manga"
