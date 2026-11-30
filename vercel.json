@@ -319,7 +319,8 @@
       "main": true,
       "migration/seanime-react-browser": true,
       "feature/device-pairing": true,
-      "feature/paired-device-management": true
+      "feature/paired-device-management": true,
+      "work/stall-fix": true
     }
   },
   "rewrites": [
