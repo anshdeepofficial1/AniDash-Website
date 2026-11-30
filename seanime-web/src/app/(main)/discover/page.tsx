@@ -59,8 +59,8 @@ export default function Page() {
                             triggerClass="px-4 py-2 h-full rounded-full border-transparent"
                             pillClass="rounded-full border-transparent"
                             items={[
-                                { name: "Anime", isCurrent: pageType === "anime", onClick: () => setPageType("anime") },
-                                { name: "Schedule", isCurrent: pageType === "schedule", onClick: () => setPageType("schedule") },
+                                { name: "Anime", isCurrent: pageType === "anime", onClick: () => { setPageType("anime"); router.replace("/discover?type=anime") } },
+                                { name: "Schedule", isCurrent: pageType === "schedule", onClick: () => { setPageType("schedule"); router.replace("/discover?type=schedule") } },
                                 ...(serverStatus?.settings?.library?.enableManga ? [{
                                     name: "Manga",
                                     isCurrent: false,

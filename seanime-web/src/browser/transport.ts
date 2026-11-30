@@ -75,9 +75,27 @@ export async function pairedMalEntries(){const mal=w.AniDashMal;if(!mal?.isPaire
 async function combinedLists(){const rows=localLists().flatMap(g=>g.entries);if(w.AniDashAccount?.authenticated?.()){try{const remote=await w.AniDashAccount.list();const merged=new Map(rows.map((e:any)=>[e.media.id,e]));for(const e of remote)if(e.media?.id)merged.set(e.media.id,e);return groupEntries([...merged.values()])}catch{}}try{const remote=await pairedMalEntries();const merged=new Map(rows.map((e:any)=>[e.media.id,e]));for(const e of remote)if(e.media?.id)merged.set(e.media.id,e);return groupEntries([...merged.values()])}catch{return groupEntries(rows)}}
 export async function mangaLists(){const rows=Object.values(read().mangaList||{}) as any[];if(w.AniDashAccount?.authenticated?.()){try{const remote=await w.AniDashAccount.listManga();const merged=new Map(rows.map(e=>[e.media.id,e]));for(const e of remote)if(e.media?.id)merged.set(e.media.id,e);return groupEntries([...merged.values()])}catch{}}return groupEntries(rows)}
 export async function saveBrowserManga(m:any){const s=read();s.mangaList||={};s.mangaList[m.id]={id:m.id,mediaId:m.id,media:m,status:"PLANNING",progress:0};save(s);if(w.AniDashAccount?.authenticated?.())await w.AniDashAccount.saveManga(m.id,0)}
-export async function browserScheduleRange(start:Date,end:Date,personal=false){const ids=personal?(await combinedLists()).filter(g=>["CURRENT","PLANNING","REPEATING","PAUSED"].includes(g.status)).flatMap(g=>g.entries.map((e:any)=>e.media.id)):null;if(ids&&!ids.length)return [];const query="query($page:Int,$after:Int,$before:Int,$ids:[Int]){Page(page:$page,perPage:50){pageInfo{hasNextPage lastPage} airingSchedules(airingAt_greater:$after,airingAt_lesser:$before,mediaId_in:$ids,sort:[TIME]){id airingAt episode media{"+fields+"}}}}";const fetchPage=(page:number)=>gql(query,{page,after:Math.floor(start.getTime()/1000)-1,before:Math.floor(end.getTime()/1000),ids:ids||undefined});const first=await fetchPage(1);const rows:any[]=[...first.Page.airingSchedules];const last=Math.min(20,Number(first.Page.pageInfo.lastPage)||1);
-// Remaining pages load in small parallel batches (a month is 10-20 pages; sequential loading made the calendar take many seconds).
-for(let page=2;page<=last;page+=4){const batch=await Promise.all(Array.from({length:Math.min(4,last-page+1)},(_,i)=>fetchPage(page+i)));for(const b of batch)rows.push(...b.Page.airingSchedules)}return rows.filter((x:any)=>showInAnimeDiscovery(x.media)).sort((a,b)=>a.airingAt-b.airingAt)}
+export async function browserScheduleRange(start:Date,end:Date,personal=false,compact=false){
+ const ids=personal?(await combinedLists()).filter(g=>["CURRENT","PLANNING","REPEATING","PAUSED"].includes(g.status)).flatMap(g=>g.entries.map((e:any)=>e.media.id)):null
+ if(ids&&!ids.length)return []
+ const scheduleFields=compact?"id type isAdult format synonyms tags{name} title{english romaji native userPreferred} coverImage{large medium}":fields
+ const query="query($page:Int,$after:Int,$before:Int,$ids:[Int]){Page(page:$page,perPage:50){pageInfo{hasNextPage lastPage} airingSchedules(airingAt_greater:$after,airingAt_lesser:$before,mediaId_in:$ids,sort:[TIME]){id airingAt episode media{"+scheduleFields+"}}}}"
+ const variables={after:Math.floor(start.getTime()/1000)-1,before:Math.floor(end.getTime()/1000),ids:ids||undefined}
+ const get=(page:number)=>gql(query,{page,...variables})
+ const first=await get(1)
+ const rows:any[]=[]
+ const append=(a:any)=>rows.push(...(a.Page?.airingSchedules||[]).filter((x:any)=>showInAnimeDiscovery(x.media)))
+ append(first)
+ if(first.Page?.pageInfo?.hasNextPage){
+  const last=Number(first.Page.pageInfo.lastPage)||20
+  for(let page=2;page<=last;page+=3){
+   const batch=await Promise.all(Array.from({length:Math.min(3,last-page+1)},(_,i)=>get(page+i)))
+   for(const result of batch)append(result)
+   if(batch.some(result=>!result.Page?.pageInfo?.hasNextPage))break
+  }
+ }
+ return [...new Map(rows.map(row=>[row.id,row])).values()].sort((a,b)=>a.airingAt-b.airingAt)
+}
 export async function browserSchedule(personal=false,offset=0){const start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()+offset*7);const end=new Date(start);end.setDate(end.getDate()+7);return browserScheduleRange(start,end,personal)}
 export async function browserRecentReleases(){
  const end=new Date(),start=new Date(end);start.setHours(0,0,0,0);start.setDate(start.getDate()-6)
