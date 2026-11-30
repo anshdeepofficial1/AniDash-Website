@@ -155,7 +155,7 @@ export const Carousel = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HT
                 stopOnInteraction: false,
             })] : []),
         ]
-    }, [plugins, autoScroll, ts.disableCarouselAutoScroll])
+    }, [plugins, autoScroll, autoScrollDelay, ts.disableCarouselAutoScroll])
 
     const [carouselRef, api] = useEmblaCarousel({ ...opts, axis: orientation === "horizontal" ? "x" : "y" }, _plugins)
     const [canScrollPrev, setCanScrollPrev] = React.useState(false)
@@ -473,7 +473,8 @@ export const useDotButton = (): UseDotButtonType => {
     )
 
     const onInit = React.useCallback((emblaApi: EmblaCarouselType) => {
-        setScrollSnaps(emblaApi.scrollSnapList())
+        const next = emblaApi.scrollSnapList()
+        setScrollSnaps(prev => prev.length === next.length && prev.every((snap, index) => Object.is(snap, next[index])) ? prev : [...next])
     }, [])
 
     const onSelect = React.useCallback((emblaApi: EmblaCarouselType) => {
@@ -488,6 +489,11 @@ export const useDotButton = (): UseDotButtonType => {
         emblaApi.on("reInit", onInit)
         emblaApi.on("reInit", onSelect)
         emblaApi.on("select", onSelect)
+        return () => {
+            emblaApi.off("reInit", onInit)
+            emblaApi.off("reInit", onSelect)
+            emblaApi.off("select", onSelect)
+        }
     }, [emblaApi, onInit, onSelect])
 
     return {
@@ -546,7 +552,7 @@ export const CarouselDotButtons = (props: { className?: string, flag?: any }) =>
 
     React.useEffect(() => {
         onDotButtonClick(0)
-    }, [onDotButtonClick, scrollSnaps, props.flag])
+    }, [onDotButtonClick, scrollSnaps.length, props.flag])
 
     React.useEffect(() => {
         return () => {
