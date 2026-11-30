@@ -364,7 +364,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const [embedRevision, setEmbedRevision] = React.useState(0)
   const [embedLoadedKey, setEmbedLoadedKey] = React.useState("")
   const [embedSlowKey, setEmbedSlowKey] = React.useState("")
-  const embedKey = activeStream?.type === "embed" ? `${selected}:${embedRevision}:${activeStream.url}` : ""
+  const embedKey = activeStream?.type === "embed" && activeStream.lang === "hi" ? `${selected}:${embedRevision}:${activeStream.url}` : ""
   React.useEffect(() => {
     if (!embedKey || embedLoadedKey === embedKey) return
     const timer = window.setTimeout(() => setEmbedSlowKey(embedKey), 12000)
@@ -1512,9 +1512,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   }
   function openExternal(e: StreamSource) {
     setError(""); setAccessDenied(false); setPlayerNotice("")
-    setEmbedRevision(n => n + 1)
+    if (e.lang === "hi") setEmbedRevision(n => n + 1)
     if(requireHindi && (e as any).lang !== "hi"){forcedEmbed.current=e;setRequireHindi(false);setPlayerNotice("Selected fallback: "+((e as any).lang|| (e.isDub?"English DUB":"Japanese SUB"))+" · "+e.server)}
-    setStreams(prev => e.lang === "hi" ? langEmbeds.filter(x => x.lang === "hi") : (prev.some(x => x.url === e.url) ? prev : [...prev, e]))
+    setStreams(prev => e.lang === "hi" && requireHindi ? langEmbeds.filter(x => x.lang === "hi") : (prev.some(x => x.url === e.url) ? prev : [...prev, e]))
     setActiveStream(e)
   }
   function nextHindiEmbed() {
@@ -1612,11 +1612,11 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     }
     try {
       const result = request()
-      if (result && typeof (result as Promise<void>).then === "function") {
+      if (activeStream?.lang === "hi" && result && typeof (result as Promise<void>).then === "function") {
         void (result as Promise<void>).then(() => {
           if (!document.fullscreenElement && !doc.webkitFullscreenElement && container.isConnected) setPseudoFullscreen(true)
         }).catch(() => { if (container.isConnected) setPseudoFullscreen(true) })
-      }
+      } else if (result && typeof (result as Promise<void>).catch === "function") (result as Promise<void>).catch(() => setPseudoFullscreen(true))
     } catch {
       setPseudoFullscreen(true)
     }
@@ -1765,10 +1765,11 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         .anidash-logo-bar { animation: anidashLogoBar 1.4s ease-in-out infinite; }
         [data-player-wrapper][data-embed="true"] > *:not(iframe):not([data-embed-bar]) { display: none !important; }
         [data-player-wrapper][data-pseudo-fullscreen="true"] { position: fixed; inset: 0; margin: 0 !important; z-index: 2147483000; width: 100vw; height: 100dvh; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
-        [data-player-wrapper]:fullscreen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
-        [data-player-wrapper]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
-        [data-player-wrapper][data-embed="true"] iframe { display: block; width: 100%; height: 100%; max-width: none; max-height: none; }
-        [data-player-wrapper][data-embed="true"] { cursor: auto; }
+        [data-player-wrapper]:fullscreen, [data-player-wrapper]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
+        [data-player-wrapper][data-hindi-embed="true"]:fullscreen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
+        [data-player-wrapper][data-hindi-embed="true"]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
+        [data-player-wrapper][data-hindi-embed="true"] iframe { display: block; width: 100%; height: 100%; max-width: none; max-height: none; }
+        [data-player-wrapper][data-hindi-embed="true"] { cursor: auto; }
         video::cue {
           background-color: rgba(0, 0, 0, 0.8) !important;
           color: #ffffff !important;
@@ -2008,6 +2009,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
             data-player-wrapper
             data-pseudo-fullscreen={pseudoFullscreen ? "true" : "false"}
             data-embed={activeStream?.type === "embed" ? "true" : "false"}
+            data-hindi-embed={embedKey ? "true" : undefined}
             ref={playerWrapper}
             tabIndex={0}
             role="region"
@@ -2087,12 +2089,15 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                 {toast}
               </div>
             )}
-            {activeStream?.type === "embed" && (
+            {activeStream?.type === "embed" && activeStream.lang !== "hi" && (
+              <button data-embed-bar type="button" className="absolute left-2 top-2 z-[45] rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white/90 hover:bg-black/80" onClick={() => { failedStreams.current.clear(); const native = streamsRef.current.find(x => x.type !== "embed"); if (native) setActiveStream(native); else setResolveNonce(n => n + 1) }}>
+                ← AniDash player
+              </button>
+            )}
+            {activeStream?.type === "embed" && activeStream.lang === "hi" && (
               <div data-embed-bar className="absolute left-2 right-2 top-2 z-[45] flex flex-wrap items-center gap-1.5 pointer-events-none">
-                {activeStream.lang === "hi" ? <>
                   <button type="button" className="pointer-events-auto rounded-md bg-black/85 px-2.5 py-2 text-xs text-white" onClick={() => setEmbedRevision(n => n + 1)}>Retry Hindi</button>
                   {langEmbeds.filter(e => e.lang === "hi").length > 1 && <button type="button" className="pointer-events-auto rounded-md bg-black/85 px-2.5 py-2 text-xs text-white" onClick={nextHindiEmbed}>Next Hindi server</button>}
-                </> : <button type="button" className="pointer-events-auto rounded-md bg-black/85 px-2.5 py-2 text-xs text-white" onClick={() => { failedStreams.current.clear(); const native = streamsRef.current.find(x => x.type !== "embed"); if (native) setActiveStream(native); else setResolveNonce(n => n + 1) }}>← AniDash player</button>}
                 <button type="button" aria-label={pseudoFullscreen || nativeFullscreen ? "Exit fullscreen" : "Fullscreen"} aria-pressed={pseudoFullscreen || nativeFullscreen} className="pointer-events-auto ml-auto flex items-center gap-1.5 rounded-md bg-black/85 px-2.5 py-2 text-xs text-white" onClick={toggleFullscreen}><LuMaximize className="size-4" />{pseudoFullscreen || nativeFullscreen ? "Exit fullscreen" : "Fullscreen"}</button>
                 {activeStream.lang === "hi" && embedSlowKey === embedKey && embedLoadedKey !== embedKey && <p role="status" className="w-full rounded-md bg-black/85 p-2 text-xs text-white">This player is taking longer than expected. Retry or choose the next Hindi server. Playback cannot be verified from this embedded page.</p>}
               </div>
@@ -2101,10 +2106,10 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
             {/* Embedded partner player (MegaPlay, Megavid, AniXo). Covers the custom controls, which only drive the native video element. */}
             {activeStream?.type === "embed" && !isLoadingStream && (
               <iframe
-                key={embedKey}
+                key={embedKey || activeStream.url}
                 src={activeStream.url}
-                onLoad={() => setEmbedLoadedKey(embedKey)}
-                onError={() => setEmbedSlowKey(embedKey)}
+                onLoad={embedKey ? () => setEmbedLoadedKey(embedKey) : undefined}
+                onError={embedKey ? () => setEmbedSlowKey(embedKey) : undefined}
                 title={"AniDash " + (activeStream.server || "embed") + " player"}
                 allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
                 allowFullScreen
@@ -2460,7 +2465,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           <section aria-label="Languages and external players" className="rounded-xl border border-neutral-800 bg-[#0d0d0d] p-4 sm:p-5 space-y-3">
             <div>
               <h2 className="text-base font-bold">Languages &amp; external players</h2>
-              <p className="text-xs text-neutral-400 mt-1">These open the provider's own player. If a Hindi player shows maintenance or never starts, use Next Hindi server or Retry Hindi above. AniDash cannot verify playback inside external players.</p>
+              <p className="text-xs text-neutral-400 mt-1">These open the provider's own player, not the AniDash player.</p>
             </div>
 
             {externalGroups().map(g => (
