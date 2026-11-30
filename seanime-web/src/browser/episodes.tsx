@@ -839,6 +839,18 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
 
     el.addEventListener("loadedmetadata", onLoadedMetadata, { once: true })
 
+    // Startup watchdog: a source that has not produced a decodable frame in 12 s is
+    // treated as failed so playback moves to the next server instead of sitting on an
+    // endless buffering spinner. (A viewer who deliberately paused before start is exempt.)
+    const hasStarted = () => el.readyState >= 2 || el.currentTime > 0
+    const startupWatchdog = window.setTimeout(() => {
+      if (!live || mediaAccessDenied.current || hasStarted() || manualPlaybackIntent.current === "pause") return
+      if (advanceStream(activeStream.url, false)) return
+      setBuffering(false)
+      setIsPlaying(false)
+      setError("This server is too slow to start right now. Try another server or SUB/DUB.")
+    }, 12000)
+
     const streamUrl = activeStream.url
     // Respect media format metadata rather than inferring the format from a provider name.
     const mime = (activeStream.type || "").toLowerCase()
@@ -854,14 +866,15 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         enableWorker: true,
         lowLatencyMode: false,
         startFragPrefetch: true,
-        manifestLoadingMaxRetry: 2,
+        manifestLoadingMaxRetry: 1,
         manifestLoadingRetryDelay: 400,
-        levelLoadingMaxRetry: 3,
-        levelLoadingRetryDelay: 400,
-        fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 600,
         manifestLoadingTimeOut: 8000,
-        fragLoadingTimeOut: 30000
+        levelLoadingMaxRetry: 2,
+        levelLoadingRetryDelay: 400,
+        levelLoadingTimeOut: 8000,
+        fragLoadingMaxRetry: 3,
+        fragLoadingRetryDelay: 600,
+        fragLoadingTimeOut: 12000
       })
       hlsInstance.current = hls
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -906,7 +919,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           return
         }
         // Segment downloads can fail briefly through the relay: restart loading a few times before giving up.
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 4) {
+        // Before the first frame a network failure means this server/relay is unusable: switch now.
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hasStarted() && advanceStream(activeStream.url, false)) return
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
           networkRetries += 1
           window.setTimeout(() => { if (live) hls?.startLoad(Math.max(0, el.currentTime)) }, 1200 * networkRetries)
           return
@@ -915,7 +930,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         setBuffering(false)
         setIsPlaying(false)
         const safeDetail = detail.replace(/[^a-zA-Z0-9_ -]/g, "").slice(0, 80)
-        const reason = data.type === Hls.ErrorTypes.NETWORK_ERROR ? "The media data could not be downloaded."
+        const reason = data.type === Hls.ErrorTypes.NETWORK_ERROR ? "This server could not deliver the video right now. Try another server."
           : data.type === Hls.ErrorTypes.MEDIA_ERROR ? "The browser could not decode the media."
           : "The stream could not be played."
         setError(reason + (status ? " HTTP " + status + "." : "") + (safeDetail ? " (" + safeDetail + ")" : ""))
@@ -935,6 +950,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
 
     return () => {
       live = false
+      window.clearTimeout(startupWatchdog)
       if (mountedMediaEpisode.current === selected) mountedMediaEpisode.current = null
       el.removeEventListener("loadedmetadata", onLoadedMetadata)
       nativeErrorCleanup?.()
