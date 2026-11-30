@@ -30,7 +30,8 @@ const ALLOWED_HOSTS = new Set([
   "animetsu.net",
   "owocdn.top",
   "uwucdn.top",
-  "padorupado.ru"
+  "padorupado.ru",
+  "roburnt10.store"
 ]);
 const STREAM_PROXY_HOST = "neko.justanime.to";
 

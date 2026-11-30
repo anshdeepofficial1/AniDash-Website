@@ -45,7 +45,7 @@ function mediaUrl(req, raw, isHls, playbackHeaders = {}) {
       "megaplay.buzz", "zokoanime.video", "animegg.org",
       "kwik.cx", "kwik.si", "kwik.to", "kwik.li",
       "megacloud.blog", "megacloud.tv", "rapid-cloud.co", "rapid-cloud.ru",
-      "vidnest.fun", "norami.top", "kryntal.top", "akirax.buzz", "vid-tube.site"
+      "vidnest.fun", "norami.top", "kryntal.top", "akirax.buzz", "vid-tube.site", "roburnt10.store"
     ];
     if (!hosts.some(host => target.hostname === host || target.hostname.endsWith("." + host))) return target.toString();
     const proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim();

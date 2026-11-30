@@ -289,7 +289,7 @@ function mediaUrl(req, raw, isHls, playbackHeaders = {}) {
   try {
     const target = new URL(String(raw));
     if (target.protocol !== "https:") return target.toString();
-    const hosts = ["neko.justanime.to", "nexabloom.top", "give6beforegtav.site", "megaplay.buzz", "zokoanime.video", "animegg.org", "kwik.cx", "kwik.si", "kwik.to", "kwik.li", "megacloud.blog", "megacloud.tv", "rapid-cloud.co", "rapid-cloud.ru", "vidnest.fun", "norami.top", "kryntal.top", "akirax.buzz", "vid-tube.site", "owocdn.top", "uwucdn.top", "padorupado.ru"];
+    const hosts = ["neko.justanime.to", "nexabloom.top", "give6beforegtav.site", "megaplay.buzz", "zokoanime.video", "animegg.org", "kwik.cx", "kwik.si", "kwik.to", "kwik.li", "megacloud.blog", "megacloud.tv", "rapid-cloud.co", "rapid-cloud.ru", "vidnest.fun", "norami.top", "kryntal.top", "akirax.buzz", "vid-tube.site", "owocdn.top", "uwucdn.top", "padorupado.ru", "roburnt10.store"];
     if (!hosts.some(host => target.hostname === host || target.hostname.endsWith("." + host))) return target.toString();
     const proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim();
     const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");

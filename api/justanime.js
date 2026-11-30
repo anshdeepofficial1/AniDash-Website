@@ -271,7 +271,7 @@ function mediaUrl(req, raw, isHls, playbackHeaders = {}) {
       "kwik.cx", "kwik.si", "kwik.to", "kwik.li",
       "megacloud.blog", "megacloud.tv", "rapid-cloud.co", "rapid-cloud.ru",
       "vidnest.fun", "norami.top", "kryntal.top", "akirax.buzz", "vid-tube.site",
-      "mega-cloud.top", "animetsu.cc", "animetsu.live", "animetsu.net"
+      "mega-cloud.top", "animetsu.cc", "animetsu.live", "animetsu.net", "roburnt10.store"
     ];
     if (!allowed.some(host => target.hostname === host || target.hostname.endsWith("." + host))) {
       return target.toString();

@@ -457,6 +457,12 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   void previewRevision
   const manualPlaybackIntent = React.useRef<"play" | "pause" | null>(null)
   const startupBegan = React.useRef(0)
+  const failureLog = React.useRef<string[]>([])
+  const noteFailure = (server: string | undefined, why: string) => {
+    const line = (server || "server") + ": " + why
+    console.warn("[AniDash] stream failed -", line)
+    if (!failureLog.current.includes(line)) failureLog.current = [...failureLog.current, line].slice(-5)
+  }
   const requestedEpisode = React.useRef<number | null>(null)
   const mountedMediaEpisode = React.useRef<number | null>(null)
   const playbackStarted = React.useRef(false)
@@ -689,6 +695,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     }
 
     startupBegan.current = Date.now()
+    failureLog.current = []
     setSourceReport(null)
     failedStreams.current.clear()
     streamsRef.current = []
@@ -848,11 +855,12 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     const startupWatchdog = window.setTimeout(() => {
       if (!live || mediaAccessDenied.current || hasStarted() || manualPlaybackIntent.current === "pause") return
       // Total startup budget across all servers: 30 s, then stop and say so.
+      noteFailure(activeStream.server, "no video after 12 s")
       if (Date.now() - startupBegan.current < 30000 && advanceStream(activeStream.url, false)) return
       hls?.stopLoad()
       setBuffering(false)
       setIsPlaying(false)
-      setError("Playback could not start in time. Try another server or SUB/DUB.")
+      setError("Playback could not start in time. Try another server or SUB/DUB. [" + failureLog.current.join(" | ") + "]")
     }, 12000)
 
     const streamUrl = activeStream.url
@@ -916,6 +924,11 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           return
         }
         if (!data.fatal) return
+        {
+          let host = ""
+          try { host = new URL(data.frag?.url || data.context?.url || data.url || "").host } catch {}
+          noteFailure(activeStream.server, (String(data.details || data.type) + (status ? " HTTP " + status : "") + (host ? " @" + host : "")).slice(0, 90))
+        }
         // HLS has already exhausted its normal retries when it reports a fatal error.
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoveryAttempted) {
           mediaRecoveryAttempted = true
@@ -937,7 +950,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         const reason = data.type === Hls.ErrorTypes.NETWORK_ERROR ? "This server could not deliver the video right now. Try another server."
           : data.type === Hls.ErrorTypes.MEDIA_ERROR ? "The browser could not decode the media."
           : "The stream could not be played."
-        setError(reason + (status ? " HTTP " + status + "." : "") + (safeDetail ? " (" + safeDetail + ")" : ""))
+        setError(reason + (status ? " HTTP " + status + "." : "") + (safeDetail ? " (" + safeDetail + ")" : "") + (failureLog.current.length ? " [" + failureLog.current.join(" | ") + "]" : ""))
         hls?.stopLoad()
       })
     } else {
