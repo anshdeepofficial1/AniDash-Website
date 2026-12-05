@@ -11,7 +11,7 @@ export async function browserContinueWatching(force=false){const s=readWatchStat
  for(const h of Object.values(s.history||{}) as any[]){if(!h?.media?.id||h.media.isAdult||map.has(h.media.id)||remote.some(e=>e.media?.id===h.media.id))continue;const r=localResume(h.media);if(r)map.set(h.media.id,r)}
  const hidden=s.continueHidden||{};return [...map.values()].filter(r=>{const h=hidden[r.media.id];return !(h&&h.episode===r.episode&&r.updatedAt<=h.at)}).sort((a,b)=>b.updatedAt-a.updatedAt)
 }
-export async function getEpisodeResume(m:any,episode:number){let local=localResume(m),remote=null;const a=account();if(a){try{if(!a.authenticated?.())await a.init();if(a.authenticated?.()){try{await a.list(true)}catch{}remote=remoteResume(a.getEntry(m.id))}}catch{}}const best=chooseResume(local,remote);return best?.episode===episode?best.seconds:0}
+export async function getEpisodeResume(m:any,episode:number){let local=localResume(m),remote=null;const a=account();if(a){try{if(!a.authenticated?.())await a.init();if(a.authenticated?.()){try{await a.list(true)}catch{}remote=remoteResume(a.getEntry(m.id))}}catch{}}const mal=(window as any).AniDashMal;if(!remote&&m.idMal&&mal?.authenticated?.()){try{const r=await mal.resumeFor(m.idMal);if(r&&r.seconds>0&&r.seconds<r.duration-30)remote={episode:r.episode,seconds:r.seconds,duration:r.duration,updatedAt:r.updatedAt,media:m,cloud:true}}catch{}}const best=chooseResume(local,remote);return best?.episode===episode?best.seconds:0}
 export function persistPlayback(m:any,episode:number,position:number,duration:number,ended=false){const s=readWatchState();const h={media:m,episode,position,duration,ended,updatedAt:Date.now()};saveWatchState({...s,history:{...s.history,[m.id]:h},watchlist:{...s.watchlist,[m.id]:m},libraryStatuses:{...s.libraryStatuses,[m.id]:ended&&released(m)===episode&&m.status==="FINISHED"?"COMPLETED":"CURRENT"}});return h}
 // Keep writes in playback order, including forced end-of-episode saves.
 const pendingSync = new Map<number, Promise<boolean>>()
@@ -22,7 +22,7 @@ export function syncPlayback(m:any,episode:number,position:number,duration:numbe
   const a=account(),mal=(window as any).AniDashMal
   const writes:Promise<boolean>[]=[]
   if(a?.authenticated?.())writes.push((async()=>{const result=await a.syncPosition(id,episode,position,duration,ended);if(!result)throw Error("AniList did not confirm playback progress");return true})())
-  if(m.idMal&&mal?.authenticated?.())writes.push((async()=>{await mal.list();const existing=mal.getEntry(m.idMal)?.list_status;const progress=Math.max(Number(existing?.num_episodes_watched)||0,ended?episode:episode-1);const result=await mal.updateProgress(m.idMal,progress,progress>=released(m)&&m.status==="FINISHED"?"completed":"watching");if(!result)throw Error("MyAnimeList did not confirm playback progress");return true})())
+  if(m.idMal&&mal?.authenticated?.())writes.push((async()=>{await mal.list();const existing=mal.getEntry(m.idMal)?.list_status;const status=Math.max(Number(existing?.num_episodes_watched)||0,ended?episode:episode-1)>=released(m)&&m.status==="FINISHED"?"completed":"watching";const result=await mal.syncPosition(m.idMal,episode,position,duration,ended,status);if(!result)throw Error("MyAnimeList did not confirm playback progress");return true})())
   const results=await Promise.allSettled(writes)
   const synced=results.some(r=>r.status==="fulfilled"&&r.value)
   if(synced)window.dispatchEvent(new Event("anidash-watch-progress"))

@@ -1,3 +1,4 @@
+import { gatewayFetch, gatewayConfigured } from "../server/gateway.js";
 import { signedMediaUrl } from "../server/media-sign.js";
 import { animetsuStreams } from "../server/animetsu.js";
 import { hindiHandler } from "../server/hindi.js";
@@ -52,7 +53,8 @@ function positiveInt(value, fallback = 1, max = 100) {
 }
 
 
-const RELAY_BASE = String(process.env.JUSTANIME_RELAY_URL || "https://anidashweb.vercel.app/api/justanime").replace(/\/$/, "");
+// The obsolete hard-coded relay repeatedly returned 400/502 in live logs.
+const RELAY_BASE = String(process.env.JUSTANIME_RELAY_URL || "").replace(/\/$/, "");
 
 function allowedJustAnimePath(path) {
   const value = String(path || "");
@@ -63,7 +65,7 @@ function allowedJustAnimePath(path) {
 }
 
 async function requestJson(url, timeout = 8500, signal) {
-  const response = await fetch(url, {
+  const response = await gatewayFetch(url, {
     headers: {
       Accept: "application/json, text/plain, */*",
       Origin: SITE,
@@ -76,7 +78,11 @@ async function requestJson(url, timeout = 8500, signal) {
       : AbortSignal.timeout(timeout)
   });
   const body = await response.text();
-  if (!response.ok) throw new Error("HTTP " + response.status);
+  if (!response.ok) {
+    const error = new Error("HTTP " + response.status);
+    error.status = response.status;
+    throw error;
+  }
   let payload;
   try { payload = JSON.parse(body); }
   catch { throw new Error("JustAnime returned a non-JSON response"); }
@@ -90,35 +96,15 @@ async function getJson(req, path, timeout = 8500) {
   const safePath = String(path || "");
   if (!allowedJustAnimePath(safePath)) throw new Error("Invalid JustAnime API path");
 
-  const directController = new AbortController();
-  const relayController = new AbortController();
-  let finished = false;
-  const direct = requestJson(API + safePath, timeout, directController.signal);
-  const relay = (async () => {
-    // Give the primary API a brief head start, but don't wait for its full
-    // timeout before opening the known-good AniDash relay.
-    await new Promise(resolve => setTimeout(resolve, 300));
-    if (finished || relayController.signal.aborted) {
-      throw new Error("Relay request cancelled after another route responded");
-    }
+  try {
+    return await requestJson(API + safePath, timeout);
+  } catch (error) {
+    // Do not retry around an upstream rejection; an explicitly configured,
+    // authorized relay is only a fallback for network/server failures.
+    if (!RELAY_BASE || (error.status >= 400 && error.status < 500)) throw error;
     const relayUrl = new URL(RELAY_BASE);
     relayUrl.searchParams.set("path", safePath);
-    return requestJson(relayUrl.toString(), timeout, relayController.signal);
-  })();
-
-  try {
-    const payload = await Promise.any([direct, relay]);
-    finished = true;
-    directController.abort();
-    relayController.abort();
-    return payload;
-  } catch (error) {
-    finished = true;
-    directController.abort();
-    relayController.abort();
-    const reasons = Array.isArray(error?.errors) ? error.errors : [];
-    const detail = reasons.map(item => item?.message).filter(Boolean).slice(0, 2).join("; ");
-    throw new Error("JustAnime API and relay failed" + (detail ? ": " + detail : ""));
+    return requestJson(relayUrl.toString(), timeout);
   }
 }
 
@@ -243,7 +229,7 @@ async function episodes(req, animeId) {
 
 async function relayPath(path) {
   if (!allowedJustAnimePath(path)) throw new Error("Invalid JustAnime path");
-  const response = await fetch(API + path, {
+  const response = await gatewayFetch(API + path, {
     headers: {
       Accept: "application/json, text/plain, */*",
       Origin: SITE,
@@ -328,7 +314,8 @@ function normalizeBlock(payload, endpoint, category, req) {
     if (!raw || !Array.isArray(raw.sources) || raw.sources.length === 0) return null;
   } else {
     const endpointCategory = endpoint.includes("/dub") ? "dub" : "sub";
-    if (endpoint.includes("/anineko/") && endpointCategory !== category) return null;
+    // A flat, unlabelled response cannot establish English DUB availability.
+    if (endpointCategory !== category) return null;
     raw = payload;
     actualCategory = endpointCategory;
   }
@@ -358,7 +345,12 @@ function normalizeBlock(payload, endpoint, category, req) {
     : endpoint.includes("zoko") ? "https://zokoanime.video/"
     : "https://justanime.to/";
 
-  const sources = (Array.isArray(raw.sources) ? raw.sources : []).map(item => {
+  const sources = (Array.isArray(raw.sources) ? raw.sources : []).filter(item => {
+    try {
+      const url = new URL(String(item?.url || ""));
+      return url.protocol === "https:" && !url.username && !url.password;
+    } catch { return false; }
+  }).map(item => {
     const url = String(item?.url || "");
     const isM3U8 = item?.isM3U8 === true || /\.m3u8(?:$|\?)/i.test(url);
     return {
@@ -475,8 +467,10 @@ async function streams(req, animeId, episode, server, category) {
     firstSuccess.then(() => new Promise(resolve => setTimeout(resolve, 700))),
     new Promise(resolve => setTimeout(resolve, 4200))
   ]);
-  if (!results.some(result => result?.value?.sources?.length)) {
-    // No quick response? Continue trying until every bounded request settles.
+  if (cleanCategory === "dub" || !results.some(result => result?.value?.sources?.length)) {
+    // DUB availability is usually sparse. Do not discard a slower configured
+    // server after the first (possibly stale or unplayable) URL is returned.
+    // The browser runs the explicit preferred-server lookup in parallel.
     await allFinished;
   }
 
@@ -563,17 +557,45 @@ export default async function handler(req, res) {
       const resolved = await streams(req, animeId, episode, "auto", category);
       return send(res, 200, { servers: resolved.servers, category }, "no-store");
     }
+    if (action === "matrix") {
+      let path;
+      try { path = getPath(String(req.query.id || ""), String(req.query.episode || ""), "/servers"); }
+      catch { return send(res, 400, { error: "Valid anime ID and episode are required" }, "no-store"); }
+      const started = Date.now();
+      const configured = gatewayConfigured();
+      let gateway = false;
+      let report;
+      try {
+        const r = await gatewayFetch(API + path, {
+          headers: { Accept: "application/json", Origin: SITE, Referer: SITE + "/", "User-Agent": UA },
+          redirect: "follow", signal: AbortSignal.timeout(8000)
+        });
+        gateway = Boolean(r.headers?.get?.("x-gw-upstream"));
+        let payload = null;
+        if (r.ok) { try { payload = await r.json(); } catch {} }
+        const availability = Object.entries(payload?.servers || {}).filter(([, v]) => v && typeof v === "object")
+          .filter(([key]) => /^[a-z0-9-]{1,32}$/i.test(key))
+          .map(([server, v]) => ({ server, sub: v.sub === true, dub: v.dub === true }));
+        report = { provider: "JustAnime", status: r.status, ms: Date.now() - started,
+          outcome: !r.ok ? "http-error" : !availability.length ? "invalid-or-empty-metadata" : "metadata-available",
+          availability, playbackVerified: false };
+      } catch {
+        report = { provider: "JustAnime", ms: Date.now() - started, outcome: "network-error", playbackVerified: false };
+      }
+      return send(res, 200, { checkedAt: new Date().toISOString(), gatewayConfigured: configured, gateway,
+        relayConfigured: Boolean(RELAY_BASE), report: [report], scope: "server metadata only; media playback not verified" }, "no-store");
+    }
     if (action === "probe") {
       // Diagnostics: what JustAnime answers when asked from this server (open in a browser to read it).
       const targets = [
         ["api", API + "/watch/21/episode/440/servers"],
         ["site", SITE + "/"],
-        ["relay", RELAY_BASE + "?path=" + encodeURIComponent("/watch/21/episode/440/servers")]
+        ...(RELAY_BASE ? [["relay", RELAY_BASE + "?path=" + encodeURIComponent("/watch/21/episode/440/servers")]] : [])
       ];
       const report = await Promise.all(targets.map(async ([name, url]) => {
         const started = Date.now();
         try {
-          const r = await fetch(url, { headers: { Accept: "application/json, text/plain, */*", Origin: SITE, Referer: SITE + "/", "User-Agent": UA }, redirect: "follow", signal: AbortSignal.timeout(8000) });
+          const r = await gatewayFetch(url, { headers: { Accept: "application/json, text/plain, */*", Origin: SITE, Referer: SITE + "/", "User-Agent": UA }, redirect: "follow", signal: AbortSignal.timeout(8000) });
           const text = await r.text();
           return { name, url, status: r.status, ms: Date.now() - started, type: r.headers.get("content-type"), server: r.headers.get("server"), cfRay: r.headers.get("cf-ray"), body: text.replace(/\s+/g, " ").slice(0, 220) };
         } catch (error) {

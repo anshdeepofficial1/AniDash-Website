@@ -1,3 +1,4 @@
+import { gatewayFetch } from "./gateway.js";
 // Hindi dub sources from animehindi.fun. Best effort: when the title or episode cannot be matched the
 // response is empty and the player simply shows no Hindi button.
 const SITE = "https://animehindi.fun";
@@ -9,7 +10,7 @@ export const slugify = t => String(t || "").toLowerCase().normalize("NFKD").repl
 
 async function page(url) {
   try {
-    const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html" }, signal: AbortSignal.timeout(8000), redirect: "follow" });
+    const r = await gatewayFetch(url, { headers: { "user-agent": UA, accept: "text/html" }, signal: AbortSignal.timeout(8000), redirect: "follow" });
     return r.ok ? await r.text() : null;
   } catch { return null; }
 }
@@ -60,15 +61,59 @@ export const baseTitle = t => String(t || "")
   .split(/\s*[:\u2013\u2014]\s+|\s+-\s+/)[0]
   .trim();
 
+// The site drops punctuation instead of turning it into a hyphen: "Re:ZERO -Starting Life-" is
+// "rezero-starting-life", not "re-zero-starting-life".
+export const compactSlug = t => slugify(String(t || "").replace(/[:'’`.!?,]/g, ""));
+
 export function candidateUrls(titles, movie) {
-  const slugs = [];
-  for (const t of titles) for (const s of [slugify(t), slugify(baseTitle(t))]) if (s && !slugs.includes(s)) slugs.push(s);
-  const urls = [];
-  for (const s of slugs) {
-    if (movie) urls.push(`${SITE}/movies/${s}`, `${SITE}/movies/${s}-hindi-dub`);
-    urls.push(`${SITE}/series/${s}`, `${SITE}/series/${s}-hindi-dub`);
+  const full = [], base = [];
+  for (const t of titles) {
+    for (const s of [compactSlug(t), slugify(t)]) if (s && !full.includes(s)) full.push(s);
+    for (const s of [compactSlug(baseTitle(t)), slugify(baseTitle(t))]) if (s && !full.includes(s) && !base.includes(s)) base.push(s);
   }
-  return urls.slice(0, 14);
+  const urls = [];
+  const add = (kind, s) => urls.push(`${SITE}/${kind}/${s}`, `${SITE}/${kind}/${s}-hindi-dub`);
+  for (const s of full) { if (movie) add("movies", s); add("series", s); }
+  // A movie must never fall back to the parent series page (that would play episode 1 of the TV show).
+  if (!movie) for (const s of base) add("series", s);
+  return urls.slice(0, 18);
+}
+
+// ---- A-Z index: exact title lookup for names whose slug cannot be guessed -------------------------
+const NOISE = new Set(["the", "a", "an", "of", "season", "part", "hindi", "dub", "dubbed", "eng", "jap", "english", "japanese", "tv"]);
+export const tokensOf = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "")
+  .replace(/[:'’`.!?,]/g, "").split(/[^a-z0-9]+/).filter(w => w && !NOISE.has(w));
+export function indexEntries(html) {
+  const out = [], seen = new Set();
+  for (const m of String(html || "").matchAll(/\/(series|movies)\/([a-z0-9][a-z0-9-]*)/gi)) {
+    const key = m[1].toLowerCase() + "/" + m[2].toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ kind: m[1].toLowerCase(), slug: m[2].toLowerCase(), url: `${SITE}/${key}`, tokens: tokensOf(m[2].replace(/-/g, " ")) });
+  }
+  return out;
+}
+export function bestIndexMatch(entries, titles, movie) {
+  let best = null;
+  for (const title of titles) {
+    const q = tokensOf(title);
+    if (!q.length) continue;
+    for (const e of entries) {
+      if (!e.tokens.length) continue;
+      const inter = e.tokens.filter(w => q.includes(w)).length;
+      const score = (2 * inter) / (q.length + e.tokens.length) + ((e.kind === "movies") === movie ? 0.05 : -0.2);
+      if (score >= 0.8 && (!best || score > best.score)) best = { ...e, score };
+    }
+  }
+  return best;
+}
+let indexCache = { at: 0, entries: [] };
+async function azIndex() {
+  if (indexCache.entries.length && Date.now() - indexCache.at < 3600000) return indexCache.entries;
+  const html = await page(`${SITE}/az`);
+  const entries = indexEntries(html);
+  if (entries.length) indexCache = { at: Date.now(), entries };
+  return entries.length ? entries : indexCache.entries;
 }
 
 async function findSeries(titles, movie) {
@@ -77,6 +122,12 @@ async function findSeries(titles, movie) {
   for (let i = 0; i < urls.length; i++) {
     const html = pages[i];
     if (html && (episodeLinks(html).length || embedLinks(html).length)) return { url: urls[i], html };
+  }
+  // Slug guesses failed: look the exact title up in the site's own A-Z index.
+  const hit = bestIndexMatch(await azIndex(), titles, movie);
+  if (hit && !urls.includes(hit.url)) {
+    const html = await page(hit.url);
+    if (html && (episodeLinks(html).length || embedLinks(html).length)) return { url: hit.url, html };
   }
   return null;
 }
@@ -115,7 +166,10 @@ export async function hindiHandler(req, res) {
   const cache = hit => res.setHeader("Cache-Control", hit ? "public, s-maxage=300, stale-while-revalidate=60" : "public, s-maxage=60");
   cache(false);
   if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
-  const titles = [req.query.title, req.query.alt].map(x => String(x || "").slice(0, 150)).filter(Boolean);
+  // AniList often has only the romaji title; its English synonyms ("Re:ZERO -Starting Life in Another World- Season 4")
+  // are what animehindi.fun uses.
+  const synonyms = String(req.query.syn || "").split("|").map(x => x.trim()).filter(x => /[A-Za-z]/.test(x)).slice(0, 4);
+  const titles = [req.query.title, req.query.alt, ...synonyms].map(x => String(x || "").slice(0, 150)).filter((x, i, a) => x && a.indexOf(x) === i);
   const total = Math.max(0, Math.min(5000, parseInt(req.query.total, 10) || 0));
   const episode = Math.max(1, Math.min(5000, parseInt(req.query.episode, 10) || 1));
   const movie = req.query.kind === "movie";
