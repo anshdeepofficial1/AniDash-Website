@@ -26,3 +26,8 @@ test("A-Z index lookup finds exact titles and rejects near misses", () => {
   assert.equal(bestIndexMatch(e, ["Dr. STONE: Ryusui"], true), null, "a different title must not match the series");
   assert.equal(bestIndexMatch(e, ["Zero"], false), null);
 });
+
+test("English synonym reaches the site slug when AniList only has the romaji title", () => {
+  const urls = candidateUrls(["Re:Zero kara Hajimeru Isekai Seikatsu 4th Season", "Re:ZERO -Starting Life in Another World- Season 4"], false);
+  assert.ok(urls.includes("https://animehindi.fun/series/rezero-starting-life-in-another-world"));
+});
