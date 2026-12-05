@@ -442,7 +442,7 @@ async function autoStreams(req, { anilistId, titles, episode, category, year, ep
   // Sessions only work on the site that issued them, so stay on the mirror that found the show.
   const bases = pinned ? [pinned] : SITE_BASES;
   const list = await episodes(found.id, bases);
-  const item = list.episodes.find(entry => entry.number === episode) || (movie ? list.episodes[0] : null);
+  const item = list.episodes.find(entry => entry.number === episode) || (movie && episode === 1 && list.episodes.length === 1 ? list.episodes[0] : null);
   if (!item) throw new Error("AniKoto: episode " + episode + " not listed");
   const episodeId = String(item.id).includes("+") ? String(item.id) : found.id + "+" + item.id;
   return streams(req, found.id, episodeId, category, bases);
@@ -461,7 +461,10 @@ export default async function handler(req, res) {
       return send(res, 200, await episodes(req.query.id));
     }
     if (action === "auto") {
-      const episode = Number.parseInt(String(req.query.episode || "1"), 10) || 1;
+      const episode = Number(req.query.episode);
+      if (!Number.isSafeInteger(episode) || episode < 1) {
+        return send(res, 400, { error: "A valid episode number is required" }, "no-store");
+      }
       const resolved = await autoStreams(req, {
         anilistId: String(req.query.anilistId || ""),
         titles: [req.query.title, req.query.alt].map(v => String(v || "").slice(0, 120)),

@@ -207,3 +207,84 @@ test("server listings require an episode and are verified, not hard-coded promis
   assert.equal(result.statusCode, 400);
   assert.match(result.body.error, /episode/i);
 });
+
+test("HiAnime accepts the website's episode parameter and never substitutes episode 1", async () => {
+  const original = globalThis.fetch;
+  const urls = [];
+  try {
+    globalThis.fetch = async input => {
+      urls.push(String(input));
+      return makeFetchResponse({ error: "unavailable" }, 523);
+    };
+    const response = await invoke(hiAnime, {action:"streams", id:"189046", episode:"13", category:"dub"});
+    assert.equal(response.statusCode, 502);
+    const legacy = new URL(urls[0]);
+    assert.equal(legacy.searchParams.get("animeEpisodeId"), "189046?ep=13");
+    const fallback = urls.filter(url => url.includes("vidnest.fun"));
+    assert.ok(fallback.length);
+    assert.ok(fallback.every(url => url.includes("/189046/13/dub")));
+    urls.length = 0;
+    assert.equal((await invoke(hiAnime, {action:"streams", id:"189046", category:"dub"})).statusCode, 400);
+    assert.equal(urls.length, 0);
+    const opaque = await invoke(hiAnime, {action:"streams",id:"189046",episodeId:"show?ep=123456",category:"dub"});
+    assert.equal(opaque.statusCode,502);
+    assert.match(opaque.body.error,/explicit episode number/);
+    assert.ok(!urls.some(url=>url.includes("vidnest.fun")));
+  } finally { globalThis.fetch = original; }
+});
+
+test("JustAnime rejects unlabelled SUB sources requested as DUB and ignores invalid URLs", async () => {
+  const original = globalThis.fetch;
+  const urls = [];
+  try {
+    globalThis.fetch = async input => {
+      urls.push(String(input));
+      return makeFetchResponse({ sources: [{url:"https://example.com/sample.mp4"}] });
+    };
+    const dub = await invoke(justAnime, {action:"streams",id:"21",episode:"13",server:"momo",category:"dub"});
+    assert.equal(dub.statusCode,502);
+    assert.match(dub.body.error,/No DUB streams/);
+    assert.equal(urls.length,1);
+    globalThis.fetch = async () => makeFetchResponse({dub:{sources:[{url:"javascript:alert(1)"},{url:""}]}});
+    const invalid = await invoke(justAnime, {action:"streams",id:"21",episode:"13",server:"momo",category:"dub"});
+    assert.equal(invalid.statusCode,502);
+  } finally { globalThis.fetch = original; }
+});
+
+test("gateway matrix reports actual transport and metadata without exposing source URLs or secrets", async () => {
+  const original = globalThis.fetch;
+  const keys = ["GATEWAY_URL","GATEWAY_KEY"];
+  const old = keys.map(key => process.env[key]);
+  try {
+    process.env.GATEWAY_URL = "https://gateway.example";
+    process.env.GATEWAY_KEY = "test-secret";
+    globalThis.fetch = async (url, init) => {
+      assert.equal(init.headers["x-anidash-key"],"test-secret");
+      assert.equal(new URL(String(url)).searchParams.get("url"),"https://core.justanime.to/api/watch/189046/episode/13/servers");
+      return Response.json({servers:{momo:{sub:true,dub:true}},token:"private-token"}, {headers:{"x-gw-upstream":"200"}});
+    };
+    const response = await invoke(justAnime,{action:"matrix",id:"189046",episode:"13"});
+    assert.equal(response.statusCode,200);
+    assert.equal(response.body.gatewayConfigured,true);
+    assert.equal(response.body.gateway,true);
+    assert.equal(response.body.report[0].playbackVerified,false);
+    assert.deepEqual(response.body.report[0].availability,[{server:"momo",sub:true,dub:true}]);
+    assert.doesNotMatch(JSON.stringify(response.body),/test-secret|private-token|https:\/\//);
+    assert.equal((await invoke(justAnime,{action:"matrix",id:"21",episode:"0"})).statusCode,400);
+    globalThis.fetch = async () => Response.json({servers:{momo:{sub:true,dub:false}}});
+    const direct = await invoke(justAnime,{action:"matrix",id:"21",episode:"440"});
+    assert.equal(direct.body.gateway,false);
+  } finally {
+    globalThis.fetch = original;
+    keys.forEach((key,i)=>old[i] === undefined ? delete process.env[key] : process.env[key]=old[i]);
+  }
+});
+
+test("AniKoto does not default an invalid episode selection to the first episode", async () => {
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = () => { throw new Error("invalid selection must not fetch"); };
+    assert.equal((await invoke(aniKoto,{action:"auto",anilistId:"189046",title:"test",episode:"0"})).statusCode,400);
+    assert.equal((await invoke(aniKoto,{action:"auto",anilistId:"189046",title:"test"})).statusCode,400);
+  } finally { globalThis.fetch = original; }
+});

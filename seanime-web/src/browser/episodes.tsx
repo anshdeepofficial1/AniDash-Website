@@ -215,7 +215,7 @@ function streamUrlsFor(id: number, mal: number | string, episode: number, audio:
   const base = `id=${id}&episode=${episode}&category=${audio}`
   return [
     `/api/justanime?action=streams&${base}&server=${server}`,
-    `/api/justanime?action=streams&${base}&server=auto`,
+    ...(server === "auto" ? [] : [`/api/justanime?action=streams&${base}&server=auto`]),
     `/api/justanime?action=animetsu&${base}&title=${encodeURIComponent(titles[0] || "")}&alt=${encodeURIComponent(titles[1] || "")}`,
     `/api/hianime?action=streams&${base}`,
     `/api/anikoto?action=auto&anilistId=${id}&episode=${episode}&category=${audio}&title=${encodeURIComponent(titles[0] || "")}&alt=${encodeURIComponent(titles[1] || "")}&year=${meta.year || ""}&eps=${meta.eps || ""}&fmt=${meta.fmt || ""}`
@@ -410,7 +410,12 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     failedStreams.current.add(failedUrl)
     const failed = streamsRef.current.find(s => s.url === failedUrl)
     if (hideServer && failed && failed.type !== "embed") markServerDead(failed.server)
-    const next = streamsRef.current.find(s => !failedStreams.current.has(s.url))
+    const sameLanguage = (s: StreamSource) => {
+      if (!failed) return false
+      if (failed.lang || s.lang) return failed.lang === s.lang
+      return typeof failed.isDub === "boolean" && s.isDub === failed.isDub
+    }
+    const next = streamsRef.current.find(s => !failedStreams.current.has(s.url) && sameLanguage(s))
     if (next) {
       waitingForMoreSources.current = false
       setError("")
@@ -419,7 +424,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       return true
     }
     // Other providers may still be loading; resume automatically when they arrive.
-    waitingForMoreSources.current = stillResolving.current
+    waitingForMoreSources.current = stillResolving.current && !!failed && !failed.lang && failed.type !== "embed"
     return false
   }, [markServerDead])
   const [volume, setVolume] = React.useState(1)
@@ -651,7 +656,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       const add = (data: any) => {
         if (!live || !data) return
         const incoming: StreamSource[] = []
-        for (const src of Array.isArray(data.sources) ? data.sources : []) if (src?.url) incoming.push(src)
+        for (const src of Array.isArray(data.sources) ? data.sources : []) {
+          if (src?.url && src.isDub === (audio === "dub")) incoming.push(src)
+        }
         // External iframe players are never selected automatically: AniDash's own player always comes first.
         if (!incoming.length) return
         if (!gotMeta && Array.isArray(data.sources) && data.sources.length) {
@@ -681,9 +688,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       const prepared=warmNext.current
       if(!activated&&prepared?.episode===selected&&prepared.audio===audio&&prepared.server===selectedServer&&Date.now()-prepared.at<45000){add(prepared.data);warmNext.current=null}
       streamErrors.clear()
-      // One automatic second round: providers that were briefly unreachable often answer on the retry.
-      for (let attempt = 0; attempt < 2 && live && (attempt === 0 || !activated); attempt++) {
-        if (attempt > 0) await new Promise(resolve => window.setTimeout(resolve, 1200))
+      // Resolve once per selection. Explicit retry is available; do not repeat a whole failed batch.
+      if (live) {
         const urls = streamUrlsFor(entry.mediaId, mal, selected, audio, serverParam, [m.title?.english, m.title?.romaji].filter(Boolean) as string[], { year: m.seasonYear || m.startDate?.year, eps: m.episodes, fmt: m.format });
         if (["hianime","anikoto","justanime","animetsu"].includes(pairedSource)) urls.sort((a,b)=>Number(b.includes("/api/"+pairedSource+"?")||b.includes("action="+pairedSource+"&"))-Number(a.includes("/api/"+pairedSource+"?")||a.includes("action="+pairedSource+"&")))
         const jobs=urls.map(getJson)
@@ -1735,12 +1741,16 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const synopsis = typeof mediaDetails.description === "string" ? mediaDetails.description.replace(/<br\s*\/?\s*>/gi, " ").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ").trim() : ""
   const episodeDateRaw = metadata[selected]?.aired
   const episodeDate = episodeDateRaw && Number.isFinite(Date.parse(episodeDateRaw)) ? new Date(episodeDateRaw).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }) : ""
+  const displayedAudio = activeStream?.lang
+    ? LANG_NAMES[activeStream.lang] || activeStream.lang.toUpperCase()
+    : requireHindi ? "Hindi"
+    : (activeStream?.isDub ?? (audio === "dub")) ? "English DUB" : "Japanese SUB"
   const episodeFacts = [
     ["Episode", String(selected) + (total > 0 ? " of " + total : "")],
     ...(currentArc ? [["Saga / arc", currentArc.title]] : []),
     ...(episodeDate ? [["Aired", episodeDate]] : []),
     ...(duration > 0 ? [["Runtime", formatSeconds(duration)]] : typeof mediaDetails.duration === "number" && mediaDetails.duration > 0 ? [["Typical runtime", mediaDetails.duration + " min"]] : []),
-    ["Audio", audio === "dub" ? "English DUB" : "Japanese SUB"],
+    ["Audio", displayedAudio],
     ...(metadata[selected]?.filler === true ? [["Episode type", "Filler"]] : metadata[selected]?.recap === true ? [["Episode type", "Recap"]] : [])
   ]
 
@@ -2062,6 +2072,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                 {accessDenied && <p className="text-xs text-neutral-400 max-w-md">This source refused the request. Other sources were tried automatically; you can pick another server or an embed player below.</p>}
                 <div className="flex flex-wrap justify-center gap-2">
                   {activeStream?.url && <Button size="sm" intent="gray-outline" onClick={() => { failedStreams.current.clear(); mediaAccessDenied.current = false; setAccessDenied(false); setError(""); setPlaybackRevision(n => n + 1) }}>Retry playback</Button>}
+                  {!activeStream?.url && !requireHindi && <Button size="sm" intent="gray-outline" onClick={() => { setResolveNonce(n => n + 1) }}>Retry source discovery</Button>}
                   <Button
                     size="sm"
                     intent="white"
@@ -2361,7 +2372,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
             <div className="p-4 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold">Audio &amp; servers</h2>
-                <span className="rounded-md bg-white/10 px-2 py-1 text-[11px] text-neutral-300">{activeStream?.lang === "hi" ? "Hindi" : audio === "dub" ? "English DUB" : "Japanese SUB"}</span>
+                <span className="rounded-md bg-white/10 px-2 py-1 text-[11px] text-neutral-300">{displayedAudio}</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400"><span className="rounded-md border border-neutral-700 px-2 py-1">Current source: {activeStream?.server||"Not selected"}</span>{pairedSource&&<span>Android preference: {pairedSource}</span>}{requireHindi&&<span>Hindi preferred</span>}</div>
