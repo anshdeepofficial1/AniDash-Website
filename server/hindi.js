@@ -1,3 +1,4 @@
+import { gatewayFetch } from "./gateway.js";
 // Hindi dub sources from animehindi.fun. Best effort: when the title or episode cannot be matched the
 // response is empty and the player simply shows no Hindi button.
 const SITE = "https://animehindi.fun";
@@ -9,7 +10,7 @@ export const slugify = t => String(t || "").toLowerCase().normalize("NFKD").repl
 
 async function page(url) {
   try {
-    const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html" }, signal: AbortSignal.timeout(8000), redirect: "follow" });
+    const r = await gatewayFetch(url, { headers: { "user-agent": UA, accept: "text/html" }, signal: AbortSignal.timeout(8000), redirect: "follow" });
     return r.ok ? await r.text() : null;
   } catch { return null; }
 }
@@ -115,7 +116,10 @@ export async function hindiHandler(req, res) {
   const cache = hit => res.setHeader("Cache-Control", hit ? "public, s-maxage=300, stale-while-revalidate=60" : "public, s-maxage=60");
   cache(false);
   if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
-  const titles = [req.query.title, req.query.alt].map(x => String(x || "").slice(0, 150)).filter(Boolean);
+  // AniList often has only the romaji title; its English synonyms ("Re:ZERO -Starting Life in Another World- Season 4")
+  // are what animehindi.fun uses.
+  const synonyms = String(req.query.syn || "").split("|").map(x => x.trim()).filter(x => /[A-Za-z]/.test(x)).slice(0, 4);
+  const titles = [req.query.title, req.query.alt, ...synonyms].map(x => String(x || "").slice(0, 150)).filter((x, i, a) => x && a.indexOf(x) === i);
   const total = Math.max(0, Math.min(5000, parseInt(req.query.total, 10) || 0));
   const episode = Math.max(1, Math.min(5000, parseInt(req.query.episode, 10) || 1));
   const movie = req.query.kind === "movie";

@@ -1,3 +1,4 @@
+import { gatewayFetch } from "../server/gateway.js";
 import { signedMediaUrl } from "../server/media-sign.js";
 import { animetsuStreams } from "../server/animetsu.js";
 import { hindiHandler } from "../server/hindi.js";
@@ -63,7 +64,7 @@ function allowedJustAnimePath(path) {
 }
 
 async function requestJson(url, timeout = 8500, signal) {
-  const response = await fetch(url, {
+  const response = await gatewayFetch(url, {
     headers: {
       Accept: "application/json, text/plain, */*",
       Origin: SITE,
@@ -243,7 +244,7 @@ async function episodes(req, animeId) {
 
 async function relayPath(path) {
   if (!allowedJustAnimePath(path)) throw new Error("Invalid JustAnime path");
-  const response = await fetch(API + path, {
+  const response = await gatewayFetch(API + path, {
     headers: {
       Accept: "application/json, text/plain, */*",
       Origin: SITE,
@@ -573,7 +574,7 @@ export default async function handler(req, res) {
       const report = await Promise.all(targets.map(async ([name, url]) => {
         const started = Date.now();
         try {
-          const r = await fetch(url, { headers: { Accept: "application/json, text/plain, */*", Origin: SITE, Referer: SITE + "/", "User-Agent": UA }, redirect: "follow", signal: AbortSignal.timeout(8000) });
+          const r = await gatewayFetch(url, { headers: { Accept: "application/json, text/plain, */*", Origin: SITE, Referer: SITE + "/", "User-Agent": UA }, redirect: "follow", signal: AbortSignal.timeout(8000) });
           const text = await r.text();
           return { name, url, status: r.status, ms: Date.now() - started, type: r.headers.get("content-type"), server: r.headers.get("server"), cfRay: r.headers.get("cf-ray"), body: text.replace(/\s+/g, " ").slice(0, 220) };
         } catch (error) {
