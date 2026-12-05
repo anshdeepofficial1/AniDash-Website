@@ -36,7 +36,9 @@ export function loadEpisodePage(id: number, mal: number, page: number, fast = tr
   if (pending) return pending
   const get = async <T>(path: string): Promise<T[]> => {
     const response = await fetch(publicApiUrl(path), {
-      credentials: "omit", signal: AbortSignal.timeout(12000), ...(force ? { cache: "reload" as const } : {})
+      // Preview deployments require their own authentication cookie. Same-origin
+      // credentials preserve it without sending cookies to the public metadata Worker.
+      credentials: "same-origin", signal: AbortSignal.timeout(12000), ...(force ? { cache: "reload" as const } : {})
     })
     if (!response.ok) throw Error("Metadata unavailable")
     const items = ((await response.json()) as {episodes?: T[]}).episodes

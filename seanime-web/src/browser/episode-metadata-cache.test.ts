@@ -6,6 +6,19 @@ const response = (episodes: unknown[]) => ({ ok: true, json: async () => ({ epis
 afterEach(() => vi.unstubAllGlobals())
 
 describe("watch episode metadata", () => {
+  it("keeps same-origin Preview authentication on both metadata endpoints", async () => {
+    const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+      if (options?.credentials !== "same-origin") return { ok: false, status: 401 }
+      if (url.startsWith("/api/episode-metadata")) return { ok: false, status: 503 }
+      return response([{ number: 13, title: "Stand Up", thumbnail: "https://example.org/13.jpg" }])
+    })
+    vi.stubGlobal("fetch", fetch)
+    const rows = await loadEpisodePage(189049, 0, 1, true, false, 13)
+    expect(rows[0].title).toBe("Stand Up")
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls.every(([, options]) => options?.credentials === "same-origin")).toBe(true)
+  })
+
   it("refreshes a partial cached page when the selected episode is missing", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(response([{ number: 1, title: "First" }]))
