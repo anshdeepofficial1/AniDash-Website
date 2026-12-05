@@ -467,8 +467,10 @@ async function streams(req, animeId, episode, server, category) {
     firstSuccess.then(() => new Promise(resolve => setTimeout(resolve, 700))),
     new Promise(resolve => setTimeout(resolve, 4200))
   ]);
-  if (!results.some(result => result?.value?.sources?.length)) {
-    // No quick response? Continue trying until every bounded request settles.
+  if (cleanCategory === "dub" || !results.some(result => result?.value?.sources?.length)) {
+    // DUB availability is usually sparse. Do not discard a slower configured
+    // server after the first (possibly stale or unplayable) URL is returned.
+    // The browser runs the explicit preferred-server lookup in parallel.
     await allFinished;
   }
 

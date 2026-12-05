@@ -288,3 +288,24 @@ test("AniKoto does not default an invalid episode selection to the first episode
     assert.equal((await invoke(aniKoto,{action:"auto",anilistId:"189046",title:"test"})).statusCode,400);
   } finally { globalThis.fetch = original; }
 });
+
+test("DUB discovery retains a slower configured server after the early response window", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async input => {
+      const url = String(input);
+      if (url.includes("/watch/189046/episode/13/megaplay")) {
+        return makeFetchResponse({ dub: { sources: [{ url: "https://megaplay.buzz/fixture-fast.m3u8" }] } });
+      }
+      if (url.includes("/watch/189046/episode/13/animegg")) {
+        await new Promise(resolve => setTimeout(resolve, 950));
+        return makeFetchResponse({ dub: { sources: [{ url: "https://animegg.org/fixture-slow.m3u8" }] } });
+      }
+      return makeFetchResponse({ sub: { sources: [{ url: "https://animex.one/fixture-sub.m3u8" }] } });
+    };
+    const result = await invoke(justAnime, { action: "streams", id: "189046", episode: "13", category: "dub", server: "auto" });
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.body.sources.map(s => s.server), ["Momo", "Gigi"]);
+    assert.ok(result.body.sources.every(s => s.isDub === true));
+  } finally { globalThis.fetch = originalFetch; }
+});

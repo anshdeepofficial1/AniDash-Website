@@ -335,6 +335,11 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const [toast, setToast] = React.useState("")
   const [sourceReport, setSourceReport] = React.useState<{ name: string, reason: string }[] | null>(null)
   const [resolveNonce, setResolveNonce] = React.useState(0)
+  const freshLookupRequested = React.useRef(false)
+  function retrySourceDiscovery() {
+    freshLookupRequested.current = true
+    setResolveNonce(n => n + 1)
+  }
   React.useEffect(() => {
     if (!toast) return
     const t = window.setTimeout(() => setToast(""), 3000)
@@ -635,7 +640,11 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       })
       .catch(() => {})
 
-    const getJson = (url: string) => cachedJson(url)
+    const freshLookup = freshLookupRequested.current
+    freshLookupRequested.current = false
+    // An explicit retry must not reuse cached source URLs that just failed.
+    // In-flight lookups still deduplicate to avoid sending duplicate requests.
+    const getJson = (url: string) => cachedJson(url, freshLookup ? 0 : undefined)
 
     // Collect every candidate source (all JustAnime servers, HiAnime, AniKoto direct
     // sources and the MegaPlay/Megavid/AniXo embeds). The first provider in priority
@@ -690,7 +699,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       }
 
       const prepared=warmNext.current
-      if(!activated&&prepared?.episode===selected&&prepared.audio===audio&&prepared.server===selectedServer&&Date.now()-prepared.at<45000){add(prepared.data);warmNext.current=null}
+      if(!freshLookup&&!activated&&prepared?.episode===selected&&prepared.audio===audio&&prepared.server===selectedServer&&Date.now()-prepared.at<45000){add(prepared.data);warmNext.current=null}
       streamErrors.clear()
       // Resolve once per selection. Explicit retry is available; do not repeat a whole failed batch.
       if (live) {
@@ -711,8 +720,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         }
       }
 
-      stillResolving.current = false
       if (!live) return
+      stillResolving.current = false
       if (!activated) {
         setIsLoadingStream(false)
         setSourceReport([...streamErrors].map(([key, reason]) => ({
@@ -722,7 +731,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         setError(`AniDash's built-in servers can't play ${audio.toUpperCase()} Episode ${selected} right now.`)
       } else if (waitingForMoreSources.current) {
         waitingForMoreSources.current = false
-        setError("All available sources failed for this episode. Try SUB/DUB or another server.")
+        setError("All available sources failed for this episode. Try SUB/DUB or another server." + (failureLog.current.length ? " [" + failureLog.current.join(" | ") + "]" : ""))
       }
     }
 
@@ -2078,8 +2087,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                 )}
                 {accessDenied && <p className="text-xs text-neutral-400 max-w-md">This source refused the request. Other sources were tried automatically; you can pick another server or an embed player below.</p>}
                 <div className="flex flex-wrap justify-center gap-2">
-                  {activeStream?.url && <Button size="sm" intent="gray-outline" onClick={() => { failedStreams.current.clear(); mediaAccessDenied.current = false; setAccessDenied(false); setError(""); setPlaybackRevision(n => n + 1) }}>Retry playback</Button>}
-                  {!activeStream?.url && !requireHindi && <Button size="sm" intent="gray-outline" onClick={() => { setResolveNonce(n => n + 1) }}>Retry source discovery</Button>}
+                  {activeStream?.url && <Button size="sm" intent="gray-outline" onClick={() => { failedStreams.current.clear(); mediaAccessDenied.current = false; setAccessDenied(false); setError(""); if (activeStream?.type !== "embed" && (!video.current || video.current.currentTime <= 0)) retrySourceDiscovery(); else setPlaybackRevision(n => n + 1) }}>Retry playback</Button>}
+                  {!activeStream?.url && !requireHindi && <Button size="sm" intent="gray-outline" onClick={retrySourceDiscovery}>Retry source discovery</Button>}
                   <Button
                     size="sm"
                     intent="white"
