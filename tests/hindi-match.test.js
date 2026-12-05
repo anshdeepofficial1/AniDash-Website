@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { candidateUrls, compactSlug, indexEntries, bestIndexMatch } from "../server/hindi.js";
+
+test("punctuation is dropped like the site does (Re:ZERO -> rezero)", () => {
+  assert.equal(compactSlug("Re:ZERO -Starting Life in Another World-"), "rezero-starting-life-in-another-world");
+  const urls = candidateUrls(["Re:ZERO -Starting Life in Another World-"], false);
+  assert.equal(urls[0], "https://animehindi.fun/series/rezero-starting-life-in-another-world");
+});
+
+test("a movie never falls back to the parent TV series", () => {
+  const urls = candidateUrls(["Dr. STONE: Ryusui"], true);
+  assert.ok(urls.some(u => u.includes("/movies/")));
+  assert.ok(!urls.some(u => u === "https://animehindi.fun/series/dr-stone"), "must not map a movie to episode 1 of the series");
+  const tv = candidateUrls(["Dr. STONE: Stone Wars"], false);
+  assert.ok(tv.includes("https://animehindi.fun/series/dr-stone"), "TV seasons still reach the base series page");
+});
+
+const html = '<a href="/series/rezero-starting-life-in-another-world">x</a><a href="/movies/rezero-starting-life-in-another-world-memory-snow">y</a><a href="/series/dr-stone">z</a><a href="/movies/detective-conan-zero-the-enforcer">c</a>';
+test("A-Z index lookup finds exact titles and rejects near misses", () => {
+  const e = indexEntries(html);
+  assert.equal(e.length, 4);
+  assert.equal(bestIndexMatch(e, ["Re:ZERO -Starting Life in Another World- Memory Snow"], true).slug, "rezero-starting-life-in-another-world-memory-snow");
+  assert.equal(bestIndexMatch(e, ["Re:ZERO -Starting Life in Another World-"], false).slug, "rezero-starting-life-in-another-world");
+  assert.equal(bestIndexMatch(e, ["Dr. STONE"], false).slug, "dr-stone");
+  assert.equal(bestIndexMatch(e, ["Dr. STONE: Ryusui"], true), null, "a different title must not match the series");
+  assert.equal(bestIndexMatch(e, ["Zero"], false), null);
+});
