@@ -595,12 +595,16 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       if (live) setMetadata(prev => ({ ...prev, ...Object.fromEntries(items.map(x => [x.number, x])) }))
     }
     for (const p of ids) {
-      void loadEpisodePage(m.id, m.idMal || 0, p, metaRevision === 0, metaRevision > 0).then(merge).catch(() => {
-        if (live && !cachedEpisodePage(m.id, p)?.length) setMetaError(true)
+      const expected = watchMode && Math.ceil(selected / 100) === p ? selected : undefined
+      void loadEpisodePage(m.id, m.idMal || 0, p, metaRevision === 0, metaRevision > 0, expected).then(items => {
+        merge(items)
+        if (live && expected && !items.some(item => item.number === expected && item.title?.trim())) setMetaError(true)
+      }).catch(() => {
+        if (live && (expected || !cachedEpisodePage(m.id, p)?.length)) setMetaError(true)
       })
     }
     return () => { live = false }
-  }, [m.id, m.idMal, pages, metaRevision, watchMode])
+  }, [m.id, m.idMal, pages, metaRevision, watchMode, selected])
 
   React.useEffect(() => {
     if (!m.id || !pages) return
@@ -2012,6 +2016,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                {m.format === "MOVIE" ? "Movie" : "Episode " + selected}
                {selectedEpisodeTitle && selectedEpisodeTitle !== "Episode " + selected ? " — " + selectedEpisodeTitle : ""}
              </h3>
+             {metaError && (!selectedEpisodeTitle || selectedEpisodeTitle === "Episode " + selected) && <p className="text-xs text-neutral-400 mt-1">
+               Episode title is temporarily unavailable. <button className="underline" onClick={() => setMetaRevision(v => v + 1)}>Retry metadata</button>
+             </p>}
            </header>
 
            {/* Video Player Wrapper */}
