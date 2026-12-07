@@ -23,6 +23,10 @@ export default async function handler(req, res) {
   } else if (req.method === "GET" && action === "list") {
     endpoint = "/v2/users/@me/animelist?limit=" + limit + "&offset=" + offset +
       "&fields=list_status,num_episodes,main_picture,alternative_titles,media_type";
+  } else if (req.method === "GET" && action === "entry") {
+    const entryId = Number(req.query?.id);
+    if (!Number.isSafeInteger(entryId) || entryId < 1) return res.status(400).json({ error: "Invalid MAL ID" });
+    endpoint = "/v2/anime/" + entryId + "?fields=my_list_status,num_episodes";
   } else if (req.method === "PUT" && action === "progress") {
     const mediaId = Number(req.query?.id);
     if (!Number.isSafeInteger(mediaId) || mediaId < 1) return res.status(400).json({ error: "Invalid MAL ID" });
@@ -33,8 +37,11 @@ export default async function handler(req, res) {
     }
     endpoint = "/v2/anime/" + mediaId + "/my_list_status";
     method = "PUT";
-    body = new URLSearchParams({ num_watched_episodes: String(progress),
-      status: String(input.status || "watching").match(/^(watching|completed|on_hold|dropped|plan_to_watch)$/)?.[0] || "watching" }).toString();
+    const fields = { num_watched_episodes: String(progress),
+      status: String(input.status || "watching").match(/^(watching|completed|on_hold|dropped|plan_to_watch)$/)?.[0] || "watching" };
+    // Resume position (shx:ep=..&sec=..&dur=..) lives in the list entry's comments, like the Android app.
+    if (typeof input.comments === "string" && input.comments.length <= 900) fields.comments = input.comments;
+    body = new URLSearchParams(fields).toString();
   } else if (!req.headers.authorization && (req.method==="PUT"&&action==="status" || req.method==="DELETE"&&action==="delete")) {
     const id=Number(req.query?.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:"Invalid MAL ID"});
     endpoint="/v2/anime/"+id+"/my_list_status";method=req.method;

@@ -1,3 +1,4 @@
+import { gatewayFetch } from "../server/gateway.js";
 import { signedMediaUrl } from "../server/media-sign.js";
 import crypto from "node:crypto";
 
@@ -19,7 +20,7 @@ function send(res, status, body, cacheControl) {
 }
 
 async function requestJson(url, timeout = 6000) {
-  const response = await fetch(url, {
+  const response = await gatewayFetch(url, {
     headers: { Accept: "application/json, text/plain, */*", "User-Agent": UA },
     signal: AbortSignal.timeout(timeout)
   });
@@ -28,7 +29,7 @@ async function requestJson(url, timeout = 6000) {
 }
 
 async function requestText(url, timeout = 6000) {
-  const response = await fetch(url, {
+  const response = await gatewayFetch(url, {
     headers: { Accept: "text/html,application/xhtml+xml,*/*", "User-Agent": UA, Referer: SITE_BASE + "/" },
     signal: AbortSignal.timeout(timeout)
   });
@@ -295,7 +296,7 @@ function normaliseTracks(rows) {
   })).filter(item => item.url);
 }
 
-async function streams(req, animeId, episodeId, anilistId, serverName, category) {
+async function streams(req, animeId, episodeId, anilistId, serverName, category, episodeNumber) {
   const lang = category === "dub" ? "dub" : "sub";
   const actualEpisodeId = safeEpisodeId(animeId, episodeId);
   const server = String(serverName || "hd-1");
@@ -320,7 +321,11 @@ async function streams(req, animeId, episodeId, anilistId, serverName, category)
 
   const mappedId = await resolveAniListId(animeId, anilistId);
   if (!mappedId) throw new Error("HiAnime source API is unavailable and the episode could not be mapped to AniList.");
-  const episodeNo = String(episodeId).match(/(\d+(?:\.\d+)?)(?!.*\d)/)?.[1] || "1";
+  // A legacy episodeId may be an opaque provider ID, not an episode ordinal.
+  const episodeNo = String(episodeNumber || (/^\d{1,5}(?:\.\d{1,3})?$/.test(episodeId) ? episodeId : ""));
+  if (!/^\d{1,5}(?:\.\d{1,3})?$/.test(episodeNo) || Number(episodeNo) <= 0) {
+    throw new Error("HiAnime: an explicit episode number is required for fallback mapping");
+  }
   const requested = server.toLowerCase();
   const paths = [];
   if (requested.includes("hianime") || requested.includes("hd-2")) {
@@ -373,13 +378,22 @@ export default async function handler(req, res) {
       return send(res, 200, result, "no-store");
     }
     if (action === "streams") {
+      const episode = String(req.query.episode || "");
+      const episodeId = String(req.query.episodeId || "");
+      if (!episodeId && (!/^\d{1,5}(?:\.\d{1,3})?$/.test(episode) || Number(episode) <= 0)) {
+        return send(res, 400, { error: "A valid episode number or episode ID is required" }, "no-store");
+      }
+      if (episode && (!/^\d{1,5}(?:\.\d{1,3})?$/.test(episode) || Number(episode) <= 0)) {
+        return send(res, 400, { error: "Invalid episode number" }, "no-store");
+      }
       const result = await streams(
         req,
         String(req.query.id || ""),
-        String(req.query.episodeId || ""),
+        episodeId || episode,
         String(req.query.anilistId || ""),
         String(req.query.server || "hd-1"),
-        String(req.query.category || "sub")
+        String(req.query.category || "sub"),
+        episode
       );
       return send(res, 200, result, "no-store");
     }

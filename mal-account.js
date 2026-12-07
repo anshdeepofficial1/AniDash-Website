@@ -137,6 +137,37 @@
     if (!viewer) return null;
     return data("progress", { id: malId }, "PUT", { progress, status });
   }
+  const NOTE = /shx:ep=(\d+)&sec=(\d+)(?:&dur=(\d+))?/;
+  function parseNotes(text) {
+    const m = NOTE.exec(String(text || ""));
+    if (!m) return null;
+    const episode = Number(m[1]), seconds = Number(m[2]), duration = Number(m[3] || 1440);
+    return Number.isSafeInteger(episode) && episode > 0 && Number.isFinite(seconds) && seconds >= 0 ? { episode, seconds, duration } : null;
+  }
+  function formatNotes(existing, episode, seconds, duration) {
+    const tag = "shx:ep=" + episode + "&sec=" + Math.max(0, Math.floor(seconds)) + (duration > 0 ? "&dur=" + Math.floor(duration) : "");
+    const current = String(existing || "");
+    return NOTE.test(current) ? current.replace(NOTE, tag) : current.trim() ? tag + "\n" + current : tag;
+  }
+  async function entry(malId) {
+    if (!viewer) return null;
+    const out = await data("entry", { id: malId });
+    return out?.my_list_status || null;
+  }
+  // Saves the episode counter and the exact second together (same channel the Android app reads).
+  async function syncPosition(malId, episode, seconds, duration, ended = false, status) {
+    if (!viewer) return null;
+    const current = await entry(malId);
+    const comments = formatNotes(current?.comments, ended ? episode + 1 : episode, ended ? 0 : seconds, duration);
+    const watched = Math.max(Number(current?.num_episodes_watched) || 0, ended ? episode : episode - 1);
+    return data("progress", { id: malId }, "PUT", { progress: watched, status: status || current?.status || "watching", comments: comments.slice(0, 900) });
+  }
+  async function resumeFor(malId) {
+    const current = await entry(malId);
+    const notes = parseNotes(current?.comments);
+    if (!notes) return null;
+    return { ...notes, completedEpisodes: Number(current?.num_episodes_watched) || 0, updatedAt: Date.parse(current?.updated_at || "") || 0 };
+  }
   const getEntry = id => clone(entries.find(e=>Number(e.node?.id)===Number(id))||null);
   async function setStatus(id,status){return data("status",{id},"PUT",{status})}
   async function deleteEntry(id){return data("delete",{id},"DELETE")}
@@ -146,6 +177,6 @@
   const logout = async () => {if(paired){const r=await fetch("/api/device-pair/logout",{method:"POST"});if(!r.ok)throw Error("Sign-out failed");paired=false;window.AniDashAccount?.stopPairedHeartbeat?.()}clear()};
   window.AniDashMal = {
     configuration, captureRedirect, beginLogin, init, currentUser, authenticated, configured,
-    setHandler, list, updateProgress, getEntry, setStatus, deleteEntry, isPaired:()=>paired, logout
+    setHandler, list, updateProgress, syncPosition, resumeFor, getEntry, setStatus, deleteEntry, isPaired:()=>paired, logout
   };
 })();
