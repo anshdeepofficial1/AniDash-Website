@@ -88,6 +88,8 @@ export function useOnlinestreamAutoProviderCycler(props: UseOnlinestreamAutoProv
     const playbackTimeRef = React.useRef(0)
     const refreshingRef = React.useRef(false)
     const refreshedSourcesRef = React.useRef(new Set<string>())
+    const autoRecoveryAttemptedRef = React.useRef(false)
+    const autoRecoveryKeyRef = React.useRef("")
     const activeCandidateRef = React.useRef("")
     activeCandidateRef.current = getRefreshKey(provider, server, currentEpisodeNumber)
 
@@ -263,6 +265,38 @@ export function useOnlinestreamAutoProviderCycler(props: UseOnlinestreamAutoProv
         playbackTimeRef.current = 0
         setDetectedFailure(null)
     }, [provider, server, currentEpisodeNumber])
+
+    // A provider can return a valid episode list but fail while resolving the
+    // actual media URL. Recover once automatically for each episode/audio
+    // selection so users are not left on a retry screen when another installed
+    // provider is healthy. The existing button remains available for an
+    // explicit retry after all providers have been exhausted.
+    React.useEffect(() => {
+        const recoveryKey = `${mediaId}:${currentEpisodeNumber ?? "none"}:${dubbed ? "dub" : "sub"}`
+        if (autoRecoveryKeyRef.current !== recoveryKey) {
+            autoRecoveryKeyRef.current = recoveryKey
+            autoRecoveryAttemptedRef.current = false
+        }
+    }, [mediaId, currentEpisodeNumber, dubbed])
+
+    React.useEffect(() => {
+        if (!detectedFailure || trial || refreshing || autoRecoveryAttemptedRef.current) return
+        if (!mediaId || availableProviders.length < 2) return
+
+        autoRecoveryAttemptedRef.current = true
+        log.info("Automatically trying another provider", { reason: detectedFailure, provider, dubbed })
+        tryAllProviders()
+    }, [
+        detectedFailure,
+        trial,
+        refreshing,
+        mediaId,
+        currentEpisodeNumber,
+        availableProviders.length,
+        provider,
+        dubbed,
+        tryAllProviders,
+    ])
 
     React.useEffect(() => {
         refreshedSourcesRef.current.clear()
