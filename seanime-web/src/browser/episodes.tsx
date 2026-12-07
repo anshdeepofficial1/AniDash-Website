@@ -1644,7 +1644,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   // Leave the in-page fullscreen layout with Escape, and stop the page behind it from scrolling.
   React.useEffect(() => {
     if (!pseudoFullscreen) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPseudoFullscreen(false) }
+    // TV browsers (JioSphere, Android TV) send "GoBack"/"BrowserBack" or keyCode 4/10009 for the remote's Back key.
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack" || e.keyCode === 4 || e.keyCode === 10009) { e.preventDefault(); setPseudoFullscreen(false) } }
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
     window.addEventListener("keydown", onKey)

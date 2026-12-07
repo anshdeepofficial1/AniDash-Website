@@ -31,3 +31,14 @@ test("English synonym reaches the site slug when AniList only has the romaji tit
   const urls = candidateUrls(["Re:Zero kara Hajimeru Isekai Seikatsu 4th Season", "Re:ZERO -Starting Life in Another World- Season 4"], false);
   assert.ok(urls.includes("https://animehindi.fun/series/rezero-starting-life-in-another-world"));
 });
+
+import { episodeLinks, pickEpisode } from "../server/hindi.js";
+test("the page's Play button (last episode first) does not shift episode numbering", () => {
+  const html = '<a href="/episodes/rezero-starting-life-in-another-world-4x19">Play S:4-E:19</a>' +
+    Array.from({ length: 19 }, (_, i) => `<a href="/episodes/rezero-starting-life-in-another-world-4x${i + 1}">e</a>`).join("");
+  const list = episodeLinks(html);
+  assert.equal(list.length, 19);
+  assert.ok(list[12].endsWith("-4x13"));
+  assert.ok(pickEpisode(new Map([[4, list]]), { explicit: 4, episode: 13 }).endsWith("-4x13"));
+  assert.ok(pickEpisode(new Map([[4, list]]), { episode: 1 }).endsWith("-4x1"));
+});

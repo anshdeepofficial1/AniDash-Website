@@ -21,8 +21,12 @@ export const episodeLinks = html => {
     const u = m[0].startsWith("http") ? m[0] : SITE + m[0];
     if (!out.includes(u)) out.push(u);
   }
-  return out;
+  // The page puts a "Play S:1-E:13" button link before the list, so page order is NOT episode order.
+  // Sort by the season/episode numbers in the URL (…-1x13) so index N really is episode N.
+  const num = u => { const m = /-(\d+)x(\d+)(?:-[a-z0-9-]*)?$/i.exec(u); return m ? [Number(m[1]), Number(m[2])] : null; };
+  return out.every(u => num(u)) ? out.sort((x, y) => num(x)[0] - num(y)[0] || num(x)[1] - num(y)[1]) : out;
 };
+export const episodeNumberOf = u => { const m = /-\d+x(\d+)(?:-[a-z0-9-]*)?$/i.exec(String(u)); return m ? Number(m[1]) : null; };
 
 export const hostLabel = url => { try { const p = new URL(url).hostname.replace(/^www\./, "").split("."); const n = p.length > 2 && p[0] === "cloudy" ? p[0] : p[0]; return n.charAt(0).toUpperCase() + n.slice(1); } catch { return "Player"; } };
 
@@ -136,7 +140,7 @@ async function findSeries(titles, movie) {
 export function pickEpisode(lists, { explicit = 0, total = 0, episode = 1, baseTitleHasSubtitle = false }) {
   const seasons = [...lists.keys()].sort((a, b) => a - b);
   if (!seasons.length) return null;
-  const at = s => lists.get(s)?.[episode - 1] || null;
+  const at = s => lists.get(s)?.find(u => episodeNumberOf(u) === episode) || lists.get(s)?.[episode - 1] || null;
   if (seasons.length === 1) return at(seasons[0]);
   if (explicit && lists.has(explicit)) return at(explicit);
   const all = seasons.flatMap(s => lists.get(s));
