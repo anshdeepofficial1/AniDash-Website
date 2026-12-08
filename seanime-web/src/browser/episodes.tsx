@@ -1787,8 +1787,17 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         @keyframes anidashLogoBar { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
         .anidash-logo-pulse { animation: anidashLogoPulse 2.2s ease-in-out infinite; }
         .anidash-logo-bar { animation: anidashLogoBar 1.4s ease-in-out infinite; }
+        /* Older TV browsers (Jio Sphere, Tizen, WebOS) lack aspect-ratio, inset and dvh. Without these fallbacks the player collapses to zero height and shows a black screen. */
+        [data-player-wrapper] { min-height: 200px; }
+        [data-player-wrapper] > video, [data-player-wrapper] > iframe { position: absolute; top: 0; left: 0; right: 0; bottom: 0; width: 100%; height: 100%; }
+        @supports not (aspect-ratio: 16 / 9) {
+          [data-player-wrapper]:not([data-pseudo-fullscreen="true"]) { height: 0; padding-top: 56.25%; max-height: none; }
+        }
+        @supports not (height: 100dvh) {
+          [data-player-wrapper][data-pseudo-fullscreen="true"] { height: 100vh; }
+        }
         [data-player-wrapper][data-embed="true"] > *:not(iframe):not([data-embed-bar]) { display: none !important; }
-        [data-player-wrapper][data-pseudo-fullscreen="true"] { position: fixed; inset: 0; margin: 0 !important; z-index: 2147483000; width: 100vw; height: 100dvh; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
+        [data-player-wrapper][data-pseudo-fullscreen="true"] { position: fixed; top: 0; left: 0; right: 0; bottom: 0; margin: 0 !important; z-index: 2147483000; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
         [data-player-wrapper]:fullscreen, [data-player-wrapper]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
         [data-player-wrapper][data-hindi-embed="true"]:fullscreen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
         [data-player-wrapper][data-hindi-embed="true"]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }

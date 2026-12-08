@@ -872,7 +872,7 @@ function AnimeCarousel(props: { libraryCollectionProps: HandleLibraryCollectionP
 
     const isInView = useInView(ref, { once: true })
 
-    const { data, isLoading } = useAnilistListAnime({
+    const { data, isLoading, refetch } = useAnilistListAnime({
         page: 1,
         perPage: 20,
         sort: !!options?.sorting?.length ? [options.sorting] : ["SCORE_DESC"],
@@ -888,7 +888,9 @@ function AnimeCarousel(props: { libraryCollectionProps: HandleLibraryCollectionP
     return (
         <PageWrapper className="space-y-0 px-4" ref={ref}>
             <div className="flex items-center gap-2"><h2>{options?.name || "Anime Carousel"}</h2>{options?.sorting==="TRENDING_DESC"&&<SectionArrow section="trending"/>}</div>
-            {(!isLoading && !data && isInView) ? <InvalidHomeItem item={item} /> : <Carousel
+            {(!isLoading && !data && isInView) ? <p className="text-sm text-gray-400 py-4">
+                Couldn't load this list right now. <button type="button" className="underline" onClick={() => refetch?.()}>Retry</button>
+            </p> : <Carousel
                 className="w-full max-w-full"
                 gap="xl"
                 opts={{
