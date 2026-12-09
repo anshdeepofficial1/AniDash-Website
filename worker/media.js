@@ -246,6 +246,16 @@ export async function rewritePlaylist(text, baseUrl, env, workerOrigin, headers,
   return out.join("\n");
 }
 
+// True when an HLS playlist names at least one segment, variant or URI= resource.
+export function hasPlaylistEntries(text) {
+  const body = String(text || "");
+  if (!body.trim().startsWith("#EXTM3U")) return false;
+  return body.split(/\r?\n/).some(line => {
+    const v = line.trim();
+    return v && (!v.startsWith("#") || /URI="[^"]+"/.test(v));
+  });
+}
+
 async function readCapped(response, limit) {
   const reader = response.body.getReader();
   const chunks = [];
@@ -329,7 +339,9 @@ export async function handleMedia(request, env) {
 
     if (isPlaylist) {
       let body = await readCapped(upstream, MAX_PLAYLIST_BYTES);
-      if (!body.trim().startsWith("#EXTM3U") && viaFront && (await tryDirect().catch(() => false))) {
+      // The Neko front door sometimes answers 200 with an empty or non-HLS body (rate limit, blocked egress IP).
+      // Treat that as a failure of the front door and read the playlist from the original host instead.
+      if (!hasPlaylistEntries(body) && viaFront && (await tryDirect().catch(() => false))) {
         body = await readCapped(upstream, MAX_PLAYLIST_BYTES);
       }
       if (!body.trim().startsWith("#EXTM3U")) return json(request, env, 502, "The upstream did not return a valid HLS playlist");
