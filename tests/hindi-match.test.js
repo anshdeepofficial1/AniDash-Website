@@ -42,3 +42,14 @@ test("the page's Play button (last episode first) does not shift episode numberi
   assert.ok(pickEpisode(new Map([[4, list]]), { explicit: 4, episode: 13 }).endsWith("-4x13"));
   assert.ok(pickEpisode(new Map([[4, list]]), { episode: 1 }).endsWith("-4x1"));
 });
+
+import { seasonFromSubtitle, isSecondPart, pickEpisode as pick2 } from "../server/hindi.js";
+test("Dr. Stone New World maps to site season 3, Part 2 is offset", () => {
+  assert.equal(seasonFromSubtitle(["Dr. STONE: NEW WORLD"]), 3);
+  assert.equal(seasonFromSubtitle(["Dr.STONE: Stone Wars"]), 2);
+  assert.equal(isSecondPart(["Dr. STONE: NEW WORLD Part 2"]), true);
+  const mk = (s, n) => Array.from({ length: n }, (_, i) => `https://animehindi.fun/episodes/dr-stone-${s}x${i + 1}`);
+  const lists = new Map([[1, mk(1, 24)], [2, mk(2, 11)], [3, mk(3, 23)], [4, mk(4, 37)]]);
+  assert.equal(pick2(lists, { explicit: 3, total: 11, episode: 2, baseTitleHasSubtitle: true }), "https://animehindi.fun/episodes/dr-stone-3x2");
+  assert.equal(pick2(lists, { explicit: 3, total: 12, episode: 1, baseTitleHasSubtitle: true, secondPart: true }), "https://animehindi.fun/episodes/dr-stone-3x12");
+});

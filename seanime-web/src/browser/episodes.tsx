@@ -752,7 +752,10 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   }, [entry.mediaId, selected, audio, selectedServer, watchMode, resolveNonce,requireHindi,pairedSource])
 
   // Resolve URLs early, then actually load the next episode near the end.
-  const nearEnd=duration>0&&(duration-currentTime<=30||!!outro&&currentTime>=outro.start)
+  // With an ending marker, the next-episode preview follows the outro: count down when the outro finishes.
+  // Without one, count down in the last 30 seconds. Always count down in the last 10 seconds.
+  const nextTrigger=outro&&duration>0&&outro.start>duration*0.5&&outro.end<duration-3?outro.end:0
+  const nearEnd=duration>0&&(duration-currentTime<=10||(nextTrigger>0?currentTime>=nextTrigger:duration-currentTime<=30))
   const warmWindow=duration>0&&(duration-currentTime<=65||!!outro&&currentTime>=Math.max(0,outro.start-35))
   React.useEffect(()=>{
     if(!watchMode||!selected||selected>=total||requireHindi||activeStream?.type==="embed"||!autoNext||currentTime<20)return
@@ -788,7 +791,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   },[watchMode,warmWindow,selected,total,audio,selectedServer,autoNext,requireHindi,activeStream?.type,warmRevision])
   React.useEffect(()=>{if(!nextReady)return;const timer=window.setTimeout(()=>{setNextReady(false);setWarmRevision(v=>v+1)},Math.max(0,38000-(Date.now()-(warmNext.current?.at||Date.now()))));return()=>clearTimeout(timer)},[nextReady,selected,audio,selectedServer])
   const showNext=watchMode&&autoNext&&selected<total&&!nextCanceled&&!requireHindi&&activeStream?.type!=="embed"&&(nearEnd||episodeEnded)
-  const nextCanStart=nextReady||(episodeEnded&&nextDeferred)
+  // Relayed streams are prepared when opened, so they can start the countdown too; after the video ends, go on regardless.
+  const nextCanStart=nextReady||nextDeferred||episodeEnded
   React.useEffect(()=>{
     if(!showNext||!nextCanStart||(!isPlaying&&!episodeEnded)||transitioned.current){setNextCount(3);return}
     setNextCount(3)
@@ -1787,8 +1791,17 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         @keyframes anidashLogoBar { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
         .anidash-logo-pulse { animation: anidashLogoPulse 2.2s ease-in-out infinite; }
         .anidash-logo-bar { animation: anidashLogoBar 1.4s ease-in-out infinite; }
+        /* Older TV browsers (Jio Sphere, Tizen, WebOS) lack aspect-ratio, inset and dvh. Without these fallbacks the player collapses to zero height and shows a black screen. */
+        [data-player-wrapper] { min-height: 200px; }
+        [data-player-wrapper] > video, [data-player-wrapper] > iframe { position: absolute; top: 0; left: 0; right: 0; bottom: 0; width: 100%; height: 100%; }
+        @supports not (aspect-ratio: 16 / 9) {
+          [data-player-wrapper]:not([data-pseudo-fullscreen="true"]) { height: 0; padding-top: 56.25%; max-height: none; }
+        }
+        @supports not (height: 100dvh) {
+          [data-player-wrapper][data-pseudo-fullscreen="true"] { height: 100vh; }
+        }
         [data-player-wrapper][data-embed="true"] > *:not(iframe):not([data-embed-bar]) { display: none !important; }
-        [data-player-wrapper][data-pseudo-fullscreen="true"] { position: fixed; inset: 0; margin: 0 !important; z-index: 2147483000; width: 100vw; height: 100dvh; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
+        [data-player-wrapper][data-pseudo-fullscreen="true"] { position: fixed; top: 0; left: 0; right: 0; bottom: 0; margin: 0 !important; z-index: 2147483000; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
         [data-player-wrapper]:fullscreen, [data-player-wrapper]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
         [data-player-wrapper][data-hindi-embed="true"]:fullscreen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
         [data-player-wrapper][data-hindi-embed="true"]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }

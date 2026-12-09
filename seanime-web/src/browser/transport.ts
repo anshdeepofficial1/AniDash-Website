@@ -23,10 +23,29 @@ function save(s:any){s.updatedAt=Date.now();localStorage.setItem(STORAGE,JSON.st
 const fields="tags{name} id idMal siteUrl status season type format seasonYear bannerImage episodes synonyms isAdult countryOfOrigin meanScore averageScore description genres duration trailer{id site thumbnail} title{english native romaji userPreferred} coverImage{color extraLarge large medium} startDate{day month year} endDate{day month year} nextAiringEpisode{airingAt episode timeUntilAiring}"
 const mangaFields="id idMal siteUrl status type format bannerImage chapters volumes synonyms isAdult countryOfOrigin meanScore description genres title{english native romaji userPreferred} coverImage{color extraLarge large medium} startDate{day month year} endDate{day month year}"
 const mem=new Map<string,{at:number,value:any}>(),pending=new Map<string,Promise<any>>()
+const GQL_STALE="anidash.gql.stale.v1"
+function staleRead(key:string){try{const o=JSON.parse(localStorage.getItem(GQL_STALE)||"{}");return o[key]?.value}catch{return undefined}}
+function staleWrite(key:string,value:any){try{const o=JSON.parse(localStorage.getItem(GQL_STALE)||"{}");o[key]={at:Date.now(),value};const keys=Object.keys(o).sort((a,b)=>o[b].at-o[a].at);for(const k of keys.slice(24))delete o[k];localStorage.setItem(GQL_STALE,JSON.stringify(o))}catch{}}
+const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms))
+async function gqlFetch(query:string,variables:any){
+ let last:any
+ for(let attempt=0;attempt<4;attempt++){
+  try{
+   const r=await fetch("https://graphql.anilist.co",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(15000)})
+   if(r.status===429||r.status>=500){const ra=Number(r.headers.get("retry-after"))||0;last=new Error(r.status===429?"AniList is rate limited. Try again shortly.":"AniList is temporarily unavailable");await sleep(Math.min(8000,Math.max(ra*1000,700*2**attempt)+Math.random()*300));continue}
+   const j=await r.json().catch(()=>null)
+   if(r.ok&&j?.data&&!j.errors)return j.data
+   // GraphQL partial data with errors is still usable
+   if(j?.data&&Object.values(j.data).some(Boolean))return j.data
+   throw new Error(j?.errors?.[0]?.message||"AniList metadata unavailable")
+  }catch(e:any){last=e;if(attempt>=3||/not found|validation|Invalid/i.test(String(e?.message)))break;await sleep(600*2**attempt)}
+ }
+ throw last||new Error("AniList metadata unavailable")
+}
 async function gql(query:string,variables:any={}){
  const key=JSON.stringify([query,variables]),cached=mem.get(key);if(cached&&Date.now()-cached.at<240000)return cached.value;
  if(pending.has(key))return pending.get(key);
- const p=(async()=>{const r=await fetch("https://graphql.anilist.co",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(15000)});const j=await r.json();if(!r.ok||j.errors||!j.data)throw new Error(r.status===429?"AniList is rate limited. Try again shortly.":j.errors?.[0]?.message||"AniList metadata unavailable");mem.set(key,{at:Date.now(),value:j.data});return j.data})().finally(()=>pending.delete(key));pending.set(key,p);return p
+ const p=(async()=>{try{const data=await gqlFetch(query,variables);mem.set(key,{at:Date.now(),value:data});staleWrite(key,data);return data}catch(e){const old=cached?.value??staleRead(key);if(old)return old;throw e}})().finally(()=>pending.delete(key));pending.set(key,p);return p
 }
 function settings(){const s=read();return {id:1,library:{torrentProvider:"none",libraryPath:"",enableManga:s.preferences?.showMangaTab!==false,enableOnlinestream:false,disableAnimeCardTrailers:false},torrent:{defaultTorrentClient:"none"},anilist:{blurAdultContent:true},mediaPlayer:{},nakama:{enabled:false},autoDownloader:{enabled:false}}}
 export function browserStatus(){return {os:"browser",clientDevice:"browser",clientPlatform:"web",clientUserAgent:navigator.userAgent,dataDir:"",version:webRelease.version,versionName:"AniDash Go",settings:settings(),themeSettings:{...THEME_DEFAULT_VALUES,id:1,...read().seanimeTheme},isOffline:false,anilistClientId:"",updating:false,isDesktopSidecar:false,disabledFeatures:["ManageExtensions","OpenInExplorer","TorrentStreaming","DebridStreaming","ManageDebrid","ManageAutoDownloader","ViewAutoDownloader","ManageNakama","PushRequests"],serverReady:true,serverHasPassword:false,showChangelogTour:"",user:w.AniDashAccount?.currentUser?.()?{viewer:w.AniDashAccount.currentUser(),token:"",isSimulated:false}:undefined}}

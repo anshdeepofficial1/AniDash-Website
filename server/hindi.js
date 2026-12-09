@@ -41,6 +41,19 @@ export const embedLinks = html => {
   return out;
 };
 
+// AniList names some seasons by subtitle only; animehindi.fun numbers them. Season number on the site.
+const SUBTITLE_SEASONS = [
+  [/dr\.?\s*stone[^|]*stone\s*wars/i, 2],
+  [/dr\.?\s*stone[^|]*new\s*world/i, 3],
+  [/dr\.?\s*stone[^|]*science\s*future/i, 4],
+];
+export function seasonFromSubtitle(titles) {
+  for (const t of titles) for (const [re, n] of SUBTITLE_SEASONS) if (re.test(String(t || ""))) return n;
+  return 0;
+}
+// "Part 2" / "Cour 2": the site merges split cours into one season.
+export const isSecondPart = titles => titles.some(t => /\b(part|cour)\s*2\b|\bsecond\s+(part|cour)\b|\b2nd\s+(part|cour)\b/i.test(String(t || "")));
+
 const WORD_SEASONS = { second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 };
 
 // "Season 2", "2nd Season", "Third Season", "S2" anywhere in the titles.
@@ -137,12 +150,17 @@ async function findSeries(titles, movie) {
 }
 
 // Pick which site season an AniList entry corresponds to. Returns the episode page URL or null.
-export function pickEpisode(lists, { explicit = 0, total = 0, episode = 1, baseTitleHasSubtitle = false }) {
+export function pickEpisode(lists, { explicit = 0, total = 0, episode = 1, baseTitleHasSubtitle = false, secondPart = false }) {
   const seasons = [...lists.keys()].sort((a, b) => a - b);
   if (!seasons.length) return null;
-  const at = s => lists.get(s)?.find(u => episodeNumberOf(u) === episode) || lists.get(s)?.[episode - 1] || null;
+  const at = (s, ep = episode) => lists.get(s)?.find(u => episodeNumberOf(u) === ep) || lists.get(s)?.[ep - 1] || null;
   if (seasons.length === 1) return at(seasons[0]);
-  if (explicit && lists.has(explicit)) return at(explicit);
+  if (explicit && lists.has(explicit)) {
+    const len = lists.get(explicit).length;
+    // Split cour: AniList lists Part 2 separately, the site has one long season.
+    if (secondPart && total && len > total) return at(explicit, episode + (len - total));
+    return at(explicit);
+  }
   const all = seasons.flatMap(s => lists.get(s));
   const biggest = Math.max(...seasons.map(s => lists.get(s).length));
   if (!total || total > biggest) return all.filter((u, i, a) => a.indexOf(u) === i)[episode - 1] || null; // long runner, absolute numbering
@@ -184,7 +202,7 @@ export async function hindiHandler(req, res) {
     if (!series) return res.status(200).json(none);
     let epHtml = series.html;
     if (!movie || episodeLinks(series.html).length) {
-      const epUrl = await resolveEpisodeUrl(series, { explicit: seasonFromTitles(titles), total, episode, baseTitleHasSubtitle: titles.some(t => baseTitle(t) !== String(t).trim()) });
+      const epUrl = await resolveEpisodeUrl(series, { explicit: seasonFromTitles(titles) || seasonFromSubtitle(titles), total, episode, secondPart: isSecondPart(titles), baseTitleHasSubtitle: titles.some(t => baseTitle(t) !== String(t).trim()) });
       if (!epUrl) return res.status(200).json(none);
       epHtml = await page(epUrl);
     }
