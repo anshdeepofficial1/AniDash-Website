@@ -174,3 +174,43 @@ test("OPTIONS preflight allows only the AniDash origin", async () => {
   assert.equal(ok.status, 204);
   assert.equal(ok.headers.get("access-control-allow-origin"), WEB);
 });
+
+test("segments on rotating CDN hosts outside the allow-list are signed, not dropped", async () => {
+  const base = new URL("https://nexabloom.top/a/index.m3u8");
+  const out = await rewritePlaylist("#EXTM3U\n#EXTINF:4,\nhttps://cdn-77.some-new-cdn.net/seg1.ts\nseg2.ts\n#EXT-X-ENDLIST", base, env, WORKER, {}, 3600);
+  const lines = out.split("\n").filter(l => l.startsWith(WORKER + "/m?t="));
+  assert.equal(lines.length, 2);
+  const first = await verifyToken(KEY, new URL(lines[0]).searchParams.get("t"));
+  assert.equal(first.u, "https://cdn-77.some-new-cdn.net/seg1.ts");
+  assert.equal(first.c, 1);
+  const second = await verifyToken(KEY, new URL(lines[1]).searchParams.get("t"));
+  assert.equal(second.c, undefined); // allow-listed host keeps the strict token
+});
+
+test("unsafe segment targets are still dropped", async () => {
+  const base = new URL("https://nexabloom.top/a/index.m3u8");
+  const bad = ["http://cdn.example.net/a.ts", "https://127.0.0.1/a.ts", "https://10.0.0.5/a.ts", "https://localhost/a.ts",
+    "https://user:pw@cdn.example.net/a.ts", "https://cdn.example.net:8443/a.ts", "https://x.workers.dev/a.ts", "https://intranet/a.ts"];
+  const out = await rewritePlaylist("#EXTM3U\n" + bad.join("\n"), base, env, WORKER, {}, 3600);
+  assert.ok(!out.includes("/m?t="), out);
+});
+
+test("a chained token fetches an unlisted public host; a plain token for the same host is refused", async () => {
+  const exp = Math.floor(Date.now() / 1000) + 600;
+  const chained = await signToken(KEY, { u: "https://cdn-77.some-new-cdn.net/seg1.ts", l: 0, e: exp, c: 1 });
+  const plain = await signToken(KEY, { u: "https://cdn-77.some-new-cdn.net/seg1.ts", l: 0, e: exp });
+  await withFetch(() => new Response("bytes", { status: 200, headers: { "content-type": "video/mp2t" } }), async () => {
+    const ok = await handleMedia(req(WORKER + "/m?t=" + chained), env);
+    assert.equal(ok.status, 200);
+    const refused = await handleMedia(req(WORKER + "/m?t=" + plain), env);
+    assert.equal(refused.status, 403);
+  });
+});
+
+test("a playlist whose entries cannot be signed returns a clear 502 instead of an empty playlist", async () => {
+  const token = await signToken(KEY, { u: "https://nexabloom.top/a/index.m3u8", l: 1, e: Math.floor(Date.now() / 1000) + 600 });
+  await withFetch(() => m3u8("#EXTM3U\n#EXTINF:4,\nhttp://insecure.example.net/a.ts\n#EXT-X-ENDLIST"), async () => {
+    const res = await handleMedia(req(WORKER + "/m?t=" + token), env);
+    assert.equal(res.status, 502);
+  });
+});

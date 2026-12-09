@@ -38,6 +38,23 @@ export function allowedHost(hostname) {
   return ALLOWED_HOSTS.some(domain => host === domain || host.endsWith("." + domain));
 }
 
+// Segments and variant playlists named *inside* a playlist that came from an allow-listed host are
+// trusted by chain: providers serve segments from rotating CDN hosts that cannot be listed in advance.
+// They still must be public HTTPS hosts (no IPs, ports, userinfo, local names, or this Worker itself).
+export function publicHost(hostname) {
+  const host = String(hostname || "").toLowerCase();
+  if (!host || !host.includes(".") || /^[0-9.]+$/.test(host) || host.includes(":") || host.includes("[")) return false;
+  if (/(^|\.)(localhost|local|internal|lan|home|workers\.dev|pages\.dev|vercel\.app)$/.test(host)) return false;
+  return /^[a-z0-9.-]+$/.test(host);
+}
+export function safeChild(raw) {
+  const target = new URL(String(raw || ""));
+  if (target.protocol !== "https:" || target.username || target.password || target.port || !publicHost(target.hostname)) {
+    throw new Error("Media host is not a public HTTPS host");
+  }
+  return target;
+}
+
 export function safeTarget(raw) {
   const target = new URL(String(raw || ""));
   if (target.protocol !== "https:" || target.username || target.password || target.port ||
@@ -163,10 +180,10 @@ function upstreamHeaders(target, request, hls, custom = {}) {
   return headers;
 }
 
-async function fetchAllowed(target, request, hls, custom, frontDoor) {
+async function fetchAllowed(target, request, hls, custom, frontDoor, relaxed = false) {
   let current = target;
   for (let hop = 0; hop <= 4; hop++) {
-    if (!allowedHost(current.hostname)) throw new Error("Media redirect left AniDash's allow-list");
+    if (relaxed ? !publicHost(current.hostname) : !allowedHost(current.hostname)) throw new Error("Media redirect left AniDash's allow-list");
     const isFront = frontDoor && current.hostname === STREAM_PROXY_HOST && current.pathname.includes("m3u8-proxy");
     const response = await fetch(current.toString(), {
       method: "GET",
@@ -177,7 +194,7 @@ async function fetchAllowed(target, request, hls, custom, frontDoor) {
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     const location = response.headers.get("location");
     if (!location) return response;
-    current = safeTarget(new URL(location, current).toString());
+    current = relaxed ? safeChild(new URL(location, current).toString()) : safeTarget(new URL(location, current).toString());
   }
   throw new Error("Too many media redirects");
 }
@@ -185,6 +202,7 @@ async function fetchAllowed(target, request, hls, custom, frontDoor) {
 // ---- playlist rewriting ---------------------------------------------------
 async function childUrl(env, origin, target, hls, headers, ttl) {
   const payload = { u: target.toString(), l: hls ? 1 : 0, e: Math.floor(Date.now() / 1000) + ttl };
+  if (!allowedHost(target.hostname)) payload.c = 1; // trusted by chain from an allow-listed playlist
   if (headers && Object.keys(headers).length) payload.h = headers;
   return origin + "/m?t=" + await signToken(env.MEDIA_SIGNING_KEY, payload);
 }
@@ -203,7 +221,7 @@ export async function rewritePlaylist(text, baseUrl, env, workerOrigin, headers,
       for (const match of matches) {
         let replacement;
         try {
-          const target = safeTarget(new URL(match[1], baseUrl).toString());
+          const target = safeChild(new URL(match[1], baseUrl).toString());
           replacement = 'URI="' + await childUrl(env, workerOrigin, target, playlistTag, headers, ttl) + '"';
         } catch (_) {
           // Never leave an un-signed (or Vercel-pointing) URI behind.
@@ -216,7 +234,7 @@ export async function rewritePlaylist(text, baseUrl, env, workerOrigin, headers,
       continue;
     }
     try {
-      const target = safeTarget(new URL(value, baseUrl).toString());
+      const target = safeChild(new URL(value, baseUrl).toString());
       const isPlaylist = nextIsPlaylist || /\.m3u8(?:$|\?)/i.test(target.pathname + target.search);
       nextIsPlaylist = false;
       out.push(await childUrl(env, workerOrigin, target, isPlaylist, headers, ttl));
@@ -272,7 +290,8 @@ export async function handleMedia(request, env) {
   const headers = sanitiseHeaders(payload.h);
 
   try {
-    const requested = safeTarget(payload.u);
+    const relaxed = payload.c === 1;
+    const requested = relaxed ? safeChild(payload.u) : safeTarget(payload.u);
     let original = null;
     if (requested.hostname === STREAM_PROXY_HOST && requested.pathname.includes("m3u8-proxy")) {
       const raw = requested.searchParams.get("url");
@@ -288,13 +307,13 @@ export async function handleMedia(request, env) {
     let upstream;
     const tryDirect = async () => {
       if (!original) return false;
-      const res = await fetchAllowed(original, request, hls, playbackHeaders, false);
+      const res = await fetchAllowed(original, request, hls, playbackHeaders, false, relaxed);
       if (!res.ok && res.status !== 206) return false;
       upstream = res; target = original; viaFront = false;
       return true;
     };
     try {
-      upstream = await fetchAllowed(target, request, hls, playbackHeaders, viaFront);
+      upstream = await fetchAllowed(target, request, hls, playbackHeaders, viaFront, relaxed);
     } catch (error) {
       if (!original || !(await tryDirect().catch(() => false))) throw error;
     }
@@ -316,6 +335,7 @@ export async function handleMedia(request, env) {
       if (!body.trim().startsWith("#EXTM3U")) return json(request, env, 502, "The upstream did not return a valid HLS playlist");
       const base = viaFront ? original : new URL(upstream.url || target.toString());
       const rewritten = await rewritePlaylist(body, base, env, workerOrigin, playbackHeaders, ttl);
+      if (!rewritten.includes("/m?t=")) return json(request, env, 502, "The playlist had no playable entries");
       return new Response(request.method === "HEAD" ? null : rewritten, {
         status: 200,
         headers: {

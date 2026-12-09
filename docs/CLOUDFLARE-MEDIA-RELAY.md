@@ -36,3 +36,11 @@ Delete `MEDIA_ORIGIN` (or `MEDIA_SIGNING_KEY`) on Vercel and redeploy → provid
 ## Verified here vs not
 Verified: signing/verification compatibility, expiry/tamper rejection, SSRF/allow-list, playlist rewriting (never Vercel/raw hosts), Range/HEAD, CORS, rollback gating, Neko fallback — `tests/media-worker.test.js`; all 54 repo tests pass.
 **Not verified (sandbox cannot reach Cloudflare/providers):** live playback, 60-second continuity, seeking, subtitles, quality switching, fullscreen, mobile, next-episode and the Network-tab confirmation in step 6.
+
+## Segment hosts (trusted by chain)
+
+The first URL of a stream must be on the Worker's `ALLOWED_HOSTS`. Segments and variant playlists listed *inside* such a playlist
+may use any public HTTPS host (providers rotate CDN hosts), and are signed with `c:1`. IP addresses, ports, userinfo, local names,
+`workers.dev`/`pages.dev`/`vercel.app` and plain HTTP are always refused. A playlist with no signable entries returns a 502
+("The playlist had no playable entries") so the player fails over quickly instead of showing `levelEmptyError`.
+After changing `worker/media.js`, redeploy the media Worker (`wrangler deploy -c wrangler.media.toml`).
