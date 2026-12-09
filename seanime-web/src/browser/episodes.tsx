@@ -336,6 +336,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const [sourceReport, setSourceReport] = React.useState<{ name: string, reason: string }[] | null>(null)
   const [resolveNonce, setResolveNonce] = React.useState(0)
   const freshLookupRequested = React.useRef(false)
+  const autoRetries = React.useRef<{ key: string, n: number }>({ key: "", n: 0 })
   function retrySourceDiscovery() {
     freshLookupRequested.current = true
     setResolveNonce(n => n + 1)
@@ -387,12 +388,12 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     }
   }, [])
   const forcedEmbed = React.useRef<StreamSource | null>(null)
-  // Built-in servers that failed to play are hidden for 6 hours so only working sources are listed.
+  // Built-in servers that failed to play are hidden for 5 minutes (a hiccup must not hide a server for hours).
   const DEAD_KEY = "anidash:deadServers"
   const [deadServers, setDeadServers] = React.useState<string[]>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(DEAD_KEY) || "{}") as Record<string, number>
-      return Object.keys(raw).filter(k => Date.now() - raw[k] < 6 * 3600 * 1000)
+      return Object.keys(raw).filter(k => Date.now() - raw[k] < 5 * 60 * 1000)
     } catch { return [] }
   })
   const markServerDead = React.useCallback((name?: string) => {
@@ -902,6 +903,22 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       // Total startup budget across all servers: 30 s, then stop and say so.
       noteFailure(activeStream.server, "no video after 12 s")
       if (Date.now() - startupBegan.current < 30000 && advanceStream(activeStream.url, false)) return
+      // Transient upstream hiccups (empty playlist, relay blip) usually clear within seconds: start over
+      // with fresh lookups and every server un-hidden, up to twice, before asking the viewer to act.
+      const retryKey = entry.mediaId + ":" + selected + ":" + audio
+      if (autoRetries.current.key !== retryKey) autoRetries.current = { key: retryKey, n: 0 }
+      if (autoRetries.current.n < 2) {
+        autoRetries.current.n += 1
+        const attempt = autoRetries.current.n
+        hls?.stopLoad()
+        setPlayerNotice("Couldn't start yet. Retrying with fresh servers (" + attempt + "/2)…")
+        try { localStorage.removeItem(DEAD_KEY) } catch {}
+        setDeadServers([])
+        streamCache.clear()
+        freshLookupRequested.current = true
+        window.setTimeout(() => setResolveNonce(n => n + 1), 1500 * attempt)
+        return
+      }
       hls?.stopLoad()
       setBuffering(false)
       setIsPlaying(false)
@@ -2176,6 +2193,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
               onPlaying={() => {
                 if (mediaAccessDenied.current) return
                 playbackStarted.current = true
+                autoRetries.current.n = 0
                 if (hlsInstance.current) {
                   hlsInstance.current.config.maxMaxBufferLength = PLAYER_BUFFER_TARGET
                   hlsInstance.current.config.maxBufferLength = PLAYER_BUFFER_TARGET

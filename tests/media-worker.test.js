@@ -214,3 +214,27 @@ test("a playlist whose entries cannot be signed returns a clear 502 instead of a
     assert.equal(res.status, 502);
   });
 });
+
+test("an empty playlist from the Neko front door falls back to the original host", async () => {
+  const original = "https://nexabloom.top/a/index.m3u8";
+  const front = "https://neko.justanime.to/m3u8-proxy?url=" + encodeURIComponent(original);
+  const token = await signToken(KEY, { u: front, l: 1, e: Math.floor(Date.now() / 1000) + 600 });
+  await withFetch(u => u.startsWith("https://neko.justanime.to/")
+    ? m3u8("#EXTM3U\n#EXT-X-ENDLIST")
+    : m3u8("#EXTM3U\n#EXTINF:4,\nseg1.ts\n#EXT-X-ENDLIST"), async calls => {
+    const res = await handleMedia(req(WORKER + "/m?t=" + token), env);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(text.includes(WORKER + "/m?t="), text);
+    assert.ok(calls.some(c => c.url === original));
+  });
+});
+
+test("hasPlaylistEntries", async () => {
+  const { hasPlaylistEntries } = await import("../worker/media.js");
+  assert.equal(hasPlaylistEntries("#EXTM3U\n#EXT-X-ENDLIST"), false);
+  assert.equal(hasPlaylistEntries(""), false);
+  assert.equal(hasPlaylistEntries("<html>"), false);
+  assert.equal(hasPlaylistEntries("#EXTM3U\n#EXTINF:4,\nseg.ts"), true);
+  assert.equal(hasPlaylistEntries('#EXTM3U\n#EXT-X-MEDIA:URI="a.m3u8"'), true);
+});
