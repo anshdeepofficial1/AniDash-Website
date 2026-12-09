@@ -752,7 +752,10 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   }, [entry.mediaId, selected, audio, selectedServer, watchMode, resolveNonce,requireHindi,pairedSource])
 
   // Resolve URLs early, then actually load the next episode near the end.
-  const nearEnd=duration>0&&(duration-currentTime<=30||!!outro&&currentTime>=outro.start)
+  // With an ending marker, the next-episode preview follows the outro: count down when the outro finishes.
+  // Without one, count down in the last 30 seconds. Always count down in the last 10 seconds.
+  const nextTrigger=outro&&duration>0&&outro.start>duration*0.5&&outro.end<duration-3?outro.end:0
+  const nearEnd=duration>0&&(duration-currentTime<=10||(nextTrigger>0?currentTime>=nextTrigger:duration-currentTime<=30))
   const warmWindow=duration>0&&(duration-currentTime<=65||!!outro&&currentTime>=Math.max(0,outro.start-35))
   React.useEffect(()=>{
     if(!watchMode||!selected||selected>=total||requireHindi||activeStream?.type==="embed"||!autoNext||currentTime<20)return
@@ -788,7 +791,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   },[watchMode,warmWindow,selected,total,audio,selectedServer,autoNext,requireHindi,activeStream?.type,warmRevision])
   React.useEffect(()=>{if(!nextReady)return;const timer=window.setTimeout(()=>{setNextReady(false);setWarmRevision(v=>v+1)},Math.max(0,38000-(Date.now()-(warmNext.current?.at||Date.now()))));return()=>clearTimeout(timer)},[nextReady,selected,audio,selectedServer])
   const showNext=watchMode&&autoNext&&selected<total&&!nextCanceled&&!requireHindi&&activeStream?.type!=="embed"&&(nearEnd||episodeEnded)
-  const nextCanStart=nextReady||(episodeEnded&&nextDeferred)
+  // Relayed streams are prepared when opened, so they can start the countdown too; after the video ends, go on regardless.
+  const nextCanStart=nextReady||nextDeferred||episodeEnded
   React.useEffect(()=>{
     if(!showNext||!nextCanStart||(!isPlaying&&!episodeEnded)||transitioned.current){setNextCount(3);return}
     setNextCount(3)
