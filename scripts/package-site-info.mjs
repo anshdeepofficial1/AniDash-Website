@@ -3,7 +3,7 @@ import {resolve} from "node:path";
 const out=resolve("seanime-web/out");
 const site="https://anidashgo.vercel.app";
 const repo="https://github.com/anshdeepofficial1/AniDash-Website";
-const developer="https://anshdeepofficial1.vercel.app";
+const developer="https://anshdeepofficial1.tech";
 const android="https://github.com/anshdeepofficial1/AniDash/releases/latest";
 const data=JSON.parse(await readFile("seanime-web/src/browser/web-release.json","utf8"));
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
