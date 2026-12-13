@@ -43,10 +43,33 @@ test("gatewayFetch is a no-op without config and never needs the worker for non-
 test("gatewayFetch routes via worker with key + forwarded headers; falls back direct only when the gateway itself fails", async () => {
   const e = { GATEWAY_URL: "https://gw.example.workers.dev", GATEWAY_KEY: "secret" };
   const urls = [];
-  const ok = await gatewayFetch("https://justanime.to/x", { headers: { Referer: "https://justanime.to/", Cookie: "no" } }, e, async (u, i) => { urls.push(String(u)); assert.equal(i.headers["x-anidash-key"], "secret"); assert.equal(i.headers["x-fwd-referer"], "https://justanime.to/"); assert.equal(i.headers["x-fwd-cookie"], undefined); return new Response("up", { status: 403, headers: { "x-gw-upstream": "403" } }) });
-  assert.equal(ok.status, 403); assert.match(urls[0], /^https:\/\/gw\.example\.workers\.dev\/\?url=https%3A%2F%2Fjustanime\.to%2Fx$/); assert.equal(urls.length, 1);
+  const ok = await gatewayFetch("https://justanime.to/x", { headers: { Referer: "https://justanime.to/", Cookie: "no" } }, e, async (u, i) => { urls.push(String(u)); if (String(u).includes("gw.example")) { assert.equal(i.headers["x-anidash-key"], "secret"); assert.equal(i.headers["x-fwd-referer"], "https://justanime.to/"); assert.equal(i.headers["x-fwd-cookie"], undefined) } return new Response("up", { status: 403, headers: { "x-gw-upstream": "403" } }) });
+  // A provider 403 through the gateway also tries the direct route; with both refused the gateway's answer is returned.
+  assert.equal(ok.status, 403); assert.match(urls[0], /^https:\/\/gw\.example\.workers\.dev\/\?url=https%3A%2F%2Fjustanime\.to%2Fx$/); assert.equal(urls.length, 2); assert.equal(urls[1], "https://justanime.to/x");
   const seq = []; const r = await gatewayFetch("https://justanime.to/x", {}, e, async u => { seq.push(String(u)); return seq.length === 1 ? new Response("{}", { status: 504, headers: { "x-gw-error": "1" } }) : new Response("direct", { status: 200 }) });
   assert.equal(await r.text(), "direct"); assert.equal(seq.length, 2);
   const t = []; await gatewayFetch("https://justanime.to/x", {}, e, async u => { t.push(u); if (t.length === 1) throw new Error("net"); return new Response("") }); assert.equal(t.length, 2);
   await gatewayFetch("https://justanime.to/x", {}, { GATEWAY_URL: "http://insecure.example", GATEWAY_KEY: "k" }, async u => { assert.equal(u, "https://justanime.to/x"); return new Response("") });
+});
+
+test("a slow gateway is raced against the direct route with a fresh time budget", async () => {
+  const e = { GATEWAY_URL: "https://gw.example.workers.dev", GATEWAY_KEY: "secret", GATEWAY_HEDGE_MS: "20" };
+  const r = await gatewayFetch("https://justanime.to/x", {}, e, (u, i) => String(u).includes("gw.example")
+    ? new Promise(res => setTimeout(() => res(new Response("late-gateway", { status: 200 })), 300))
+    : Promise.resolve(new Response("direct", { status: 200 })));
+  assert.equal(await r.text(), "direct");
+});
+test("a provider 403 through the gateway is rescued by the direct route", async () => {
+  const e = { GATEWAY_URL: "https://gw.example.workers.dev", GATEWAY_KEY: "secret" };
+  const r = await gatewayFetch("https://justanime.to/x", {}, e, async u => String(u).includes("gw.example") ? new Response("no", { status: 403 }) : new Response("direct", { status: 200 }));
+  assert.equal(await r.text(), "direct");
+});
+test("an expired caller signal does not poison the direct fallback", async () => {
+  const e = { GATEWAY_URL: "https://gw.example.workers.dev", GATEWAY_KEY: "secret" };
+  let directSignalAborted = null;
+  const r = await gatewayFetch("https://justanime.to/x", { signal: AbortSignal.abort() }, e, async (u, i) => {
+    if (String(u).includes("gw.example")) throw new Error("aborted");
+    directSignalAborted = i.signal.aborted; return new Response("direct", { status: 200 });
+  });
+  assert.equal(await r.text(), "direct"); assert.equal(directSignalAborted, false);
 });
