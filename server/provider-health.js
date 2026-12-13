@@ -1,6 +1,7 @@
+// Served as /api/justanime?action=health (Vercel Hobby allows at most 12 serverless functions, so this is not its own api/ file).
 // Reports whether each upstream provider is reachable right now, both through the Cloudflare gateway and directly from Vercel.
 // Status codes and timings only: no keys, URLs of streams, or response bodies are returned.
-import { gatewayConfigured } from "../server/gateway.js"
+import { gatewayConfigured } from "./gateway.js"
 
 const TARGETS = [
   ["justanime", "https://core.justanime.to/api/watch/21/episode/525"],
@@ -31,7 +32,7 @@ async function probe(url, viaGateway, env) {
   }
 }
 
-export default async function handler(req, res) {
+export async function providerHealth(req, res) {
   res.setHeader("Cache-Control", "public, s-maxage=20")
   const env = process.env
   const gw = gatewayConfigured(env)

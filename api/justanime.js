@@ -1,4 +1,5 @@
 import { gatewayFetch, gatewayConfigured } from "../server/gateway.js";
+import { providerHealth } from "../server/provider-health.js";
 import { signedMediaUrl } from "../server/media-sign.js";
 import { animetsuStreams } from "../server/animetsu.js";
 import { hindiHandler } from "../server/hindi.js";
@@ -604,6 +605,7 @@ export default async function handler(req, res) {
       }));
       return send(res, 200, { checkedAt: new Date().toISOString(), report }, "no-store");
     }
+    if (action === "health") return providerHealth(req, res);
     if (action === "animetsu") {
       const animeId = String(req.query.id || "");
       const episode = String(req.query.episode || "");
