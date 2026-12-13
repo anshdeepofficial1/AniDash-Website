@@ -82,4 +82,4 @@ jobs:
         with:
           node-version: 20
       - name: Probe live server discovery
-        run: node tests/live-provider-check.mjs
+        run: node tests/probe-matrix.mjs
