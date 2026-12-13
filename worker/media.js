@@ -41,6 +41,9 @@ export function allowedHost(hostname) {
 // Segments and variant playlists named *inside* a playlist that came from an allow-listed host are
 // trusted by chain: providers serve segments from rotating CDN hosts that cannot be listed in advance.
 // They still must be public HTTPS hosts (no IPs, ports, userinfo, local names, or this Worker itself).
+// Bump when the Worker changes, so /health shows which code is actually deployed.
+export const WORKER_VERSION = "2026-12-13-chain-segments-empty-fallback";
+
 export function publicHost(hostname) {
   const host = String(hostname || "").toLowerCase();
   if (!host || !host.includes(".") || /^[0-9.]+$/.test(host) || host.includes(":") || host.includes("[")) return false;
@@ -380,7 +383,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
-      return new Response(JSON.stringify({ ok: true, media: Boolean(env.MEDIA_SIGNING_KEY) }), {
+      return new Response(JSON.stringify({ ok: true, media: Boolean(env.MEDIA_SIGNING_KEY), version: WORKER_VERSION }), {
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
       });
     }

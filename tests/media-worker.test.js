@@ -238,3 +238,9 @@ test("hasPlaylistEntries", async () => {
   assert.equal(hasPlaylistEntries("#EXTM3U\n#EXTINF:4,\nseg.ts"), true);
   assert.equal(hasPlaylistEntries('#EXTM3U\n#EXT-X-MEDIA:URI="a.m3u8"'), true);
 });
+
+test("/health reports the deployed Worker version", async () => {
+  const res = await worker.fetch(new Request(WORKER + "/health"), env);
+  const body = await res.json();
+  assert.match(body.version, /chain-segments/);
+});
