@@ -195,6 +195,17 @@ function lastGoodServer(audio: string): string {
 function rememberGoodServer(audio: string, server?: string) {
   try { if (server) localStorage.setItem(LAST_GOOD + audio, server.toLowerCase()) } catch {}
 }
+// Measured on live providers: Calm, Onyx and Revo are served by JustAnime's own fast host and almost always start.
+// Momo goes through an external proxy that is frequently unreachable from datacenter networks, and it is listed first by
+// the provider, so trying it first cost 9-12 s on nearly every episode. Embeds/unknown servers go last.
+const SERVER_RANK: Record<string, number> = { calm: 0, onyx: 1, revo: 2, momo: 6, gigi: 8 }
+function serverRank(server?: string): number {
+  const r = SERVER_RANK[(server || "").toLowerCase()]
+  return r === undefined ? 4 : r
+}
+function byServerRank<T extends { server?: string, type?: string }>(list: T[]): T[] {
+  return list.map((x, i) => ({ x, i })).sort((a, b) => (Number(a.x.type === "embed") - Number(b.x.type === "embed")) || serverRank(a.x.server) - serverRank(b.x.server) || a.i - b.i).map(o => o.x)
+}
 function preferLastGood<T extends { server?: string }>(list: T[], audio: string): T | undefined {
   const good = lastGoodServer(audio)
   return (good && list.find(x => (x.server || "").toLowerCase() === good)) || list[0]
@@ -693,11 +704,12 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           setTracks(Array.isArray(data.tracks) ? data.tracks : [])
           setSegments({ intro: parseSkipInterval(data.intro), outro: parseSkipInterval(data.outro) })
         }
+        incoming.splice(0, incoming.length, ...byServerRank(incoming))
         setStreams(prev => {
           const known = new Set(prev.map(x => x.url))
-          return [...prev, ...incoming.filter(x => !known.has(x.url))]
+          return byServerRank([...prev, ...incoming.filter(x => !known.has(x.url))])
         })
-        streamsRef.current = [...streamsRef.current, ...incoming.filter(x => !streamsRef.current.some(k => k.url === x.url))]
+        streamsRef.current = byServerRank([...streamsRef.current, ...incoming.filter(x => !streamsRef.current.some(k => k.url === x.url))])
         if (!activated) {
           activated = true
           setActiveStream(preferLastGood(incoming, audio) || incoming[0])
