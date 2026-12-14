@@ -186,6 +186,19 @@ const JUSTANIME_SERVERS = ["momo", "onyx", "gigi", "nami", "calm", "revo"] as co
 const streamCache = new Map<string, { at: number, data: any }>()
 const streamErrors = new Map<string, string>()
 const streamInflight = new Map<string, Promise<any | null>>()
+// The server that last started playing for this audio type is tried first next time, so a slow or dead
+// server earlier in the list does not cost 12 s per attempt on every episode.
+const LAST_GOOD = "anidash:lastGoodServer:"
+function lastGoodServer(audio: string): string {
+  try { return (localStorage.getItem(LAST_GOOD + audio) || "").toLowerCase() } catch { return "" }
+}
+function rememberGoodServer(audio: string, server?: string) {
+  try { if (server) localStorage.setItem(LAST_GOOD + audio, server.toLowerCase()) } catch {}
+}
+function preferLastGood<T extends { server?: string }>(list: T[], audio: string): T | undefined {
+  const good = lastGoodServer(audio)
+  return (good && list.find(x => (x.server || "").toLowerCase() === good)) || list[0]
+}
 function cachedJson(url: string, ttl = 4 * 60 * 1000): Promise<any | null> {
   const hit = streamCache.get(url)
   if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.data)
@@ -421,7 +434,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       if (failed.lang || s.lang) return failed.lang === s.lang
       return typeof failed.isDub === "boolean" && s.isDub === failed.isDub
     }
-    const next = streamsRef.current.find(s => !failedStreams.current.has(s.url) && sameLanguage(s))
+    const next = preferLastGood(streamsRef.current.filter(s => !failedStreams.current.has(s.url) && sameLanguage(s)), failed?.isDub ? "dub" : "sub")
     if (next) {
       waitingForMoreSources.current = false
       setError("")
@@ -687,7 +700,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         streamsRef.current = [...streamsRef.current, ...incoming.filter(x => !streamsRef.current.some(k => k.url === x.url))]
         if (!activated) {
           activated = true
-          setActiveStream(incoming[0])
+          setActiveStream(preferLastGood(incoming, audio) || incoming[0])
           setIsLoadingStream(false)
         } else if (waitingForMoreSources.current) {
           const next = incoming.find(x => !failedStreams.current.has(x.url))
@@ -901,7 +914,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     const startupWatchdog = window.setTimeout(() => {
       if (!live || mediaAccessDenied.current || hasStarted() || manualPlaybackIntent.current === "pause") return
       // Total startup budget across all servers: 30 s, then stop and say so.
-      noteFailure(activeStream.server, "no video after 12 s")
+      noteFailure(activeStream.server, "no video after 9 s")
       if (Date.now() - startupBegan.current < 30000 && advanceStream(activeStream.url, false)) return
       // Transient upstream hiccups (empty playlist, relay blip) usually clear within seconds: start over
       // with fresh lookups and every server un-hidden, up to twice, before asking the viewer to act.
@@ -923,7 +936,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       setBuffering(false)
       setIsPlaying(false)
       setError("Playback could not start in time. Try another server or SUB/DUB. [" + failureLog.current.join(" | ") + "]")
-    }, 12000)
+    }, 9000)
 
     const streamUrl = activeStream.url
     // Respect media format metadata rather than inferring the format from a provider name.
@@ -2194,6 +2207,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                 if (mediaAccessDenied.current) return
                 playbackStarted.current = true
                 autoRetries.current.n = 0
+                if (activeStream && activeStream.type !== "embed") rememberGoodServer(activeStream.isDub ? "dub" : "sub", activeStream.server)
                 if (hlsInstance.current) {
                   hlsInstance.current.config.maxMaxBufferLength = PLAYER_BUFFER_TARGET
                   hlsInstance.current.config.maxBufferLength = PLAYER_BUFFER_TARGET
