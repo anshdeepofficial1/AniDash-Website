@@ -1,0 +1,63 @@
+name: AniDash Go TV APK
+on:
+  push:
+    branches: ['feature/anidash-go-tv']
+    paths: ['tv/**', 'icons/anidash-icon.png', '.github/workflows/anidash-go-tv.yml']
+  pull_request:
+    branches: [main]
+    paths: ['tv/**', '.github/workflows/anidash-go-tv.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Validate TV navigation script
+        run: node --check tv/app/src/main/assets/tv.js
+      - name: Compile and sign standalone Android APK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          SRC="$GITHUB_WORKSPACE/tv/app/src/main"
+          SDK="$ANDROID_HOME/platforms/android-35/android.jar"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          OUT="$RUNNER_TEMP/anidash-tv"
+          mkdir -p "$OUT/res/drawable-nodpi" "$OUT/compiled" "$OUT/classes" "$OUT/dex" "$OUT/assets"
+          cp -R "$SRC/res/." "$OUT/res/"
+          cp icons/anidash-icon.png "$OUT/res/drawable-nodpi/anidash_icon.png"
+          cp "$SRC/assets/tv.js" "$OUT/assets/tv.js"
+          python - "$SRC/AndroidManifest.xml" "$OUT/AndroidManifest.xml" <<'PY'
+          import sys
+          from pathlib import Path
+          s = Path(sys.argv[1]).read_text()
+          s = s.replace('<manifest ', '<manifest package="com.anidash.go.tv" android:versionCode="2" android:versionName="0.1.1" ', 1)
+          Path(sys.argv[2]).write_text(s)
+          PY
+          "$BT/aapt2" compile --dir "$OUT/res" -o "$OUT/resources.zip"
+          "$BT/aapt2" link -I "$SDK" --manifest "$OUT/AndroidManifest.xml" --min-sdk-version 23 --target-sdk-version 34 -A "$OUT/assets" -o "$OUT/unsigned.apk" "$OUT/resources.zip"
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$SDK" -d "$OUT/classes" $(find "$SRC/java" -name '*.java')
+          jar cf "$OUT/classes.jar" -C "$OUT/classes" .
+          "$BT/d8" --release --min-api 23 --lib "$SDK" --output "$OUT/dex" "$OUT/classes.jar"
+          (cd "$OUT/dex" && zip -j "$OUT/unsigned.apk" classes*.dex)
+          "$BT/zipalign" -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
+          keytool -genkeypair -noprompt -keystore "$OUT/test.keystore" -storepass android -keypass android -alias anidashtvtest -dname "CN=AniDash TV Test" -keyalg RSA -keysize 2048 -validity 3650
+          "$BT/apksigner" sign --ks "$OUT/test.keystore" --ks-pass pass:android --key-pass pass:android --out AniDash-Go-TV-0.1.1-test.apk "$OUT/aligned.apk"
+          "$BT/apksigner" verify --verbose AniDash-Go-TV-0.1.1-test.apk
+          "$BT/aapt" dump badging AniDash-Go-TV-0.1.1-test.apk
+          "$BT/zipalign" -c 4 AniDash-Go-TV-0.1.1-test.apk
+          unzip -l AniDash-Go-TV-0.1.1-test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AniDash-Go-TV-test
+          path: AniDash-Go-TV-0.1.1-test.apk
+          if-no-files-found: error
