@@ -361,6 +361,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const [resolveNonce, setResolveNonce] = React.useState(0)
   const freshLookupRequested = React.useRef(false)
   const autoRetries = React.useRef<{ key: string, n: number }>({ key: "", n: 0 })
+  // Mid-episode recovery: re-resolve the same server and resume at the exact second instead of switching servers.
+  const midResumeAt = React.useRef(0)
+  const midRecoveries = React.useRef<{ key: string, n: number }>({ key: "", n: 0 })
   function retrySourceDiscovery() {
     freshLookupRequested.current = true
     setResolveNonce(n => n + 1)
@@ -886,7 +889,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
 
     const onLoadedMetadata = async () => {
       setDuration(Number.isFinite(el.duration) ? el.duration : 0)
-      const pos = await resumePromise
+      let pos = await resumePromise
+      if (midResumeAt.current > 0) { pos = midResumeAt.current; midResumeAt.current = 0 }
       if (!live || mediaAccessDenied.current) return
       if (pos > 0 && Number.isFinite(el.duration) && pos < el.duration && el.currentTime < 1) {
         el.currentTime = pos
@@ -997,8 +1001,25 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           return
         }
         // A rejected video/audio/manifest request is not a bandwidth problem.
+        // Provider links (segments, tokens) can expire or hiccup mid-episode. Re-resolve the SAME server and resume at the
+        // same second (up to 3 times per episode) before switching servers, which would restart the viewer's session.
+        const recoverMidEpisode = (): boolean => {
+          if (!hasStarted() || el.currentTime < 5) return false
+          const key = entry.mediaId + ":" + selected + ":" + audio
+          if (midRecoveries.current.key !== key) midRecoveries.current = { key, n: 0 }
+          if (midRecoveries.current.n >= 3) return false
+          midRecoveries.current.n += 1
+          midResumeAt.current = el.currentTime
+          hls?.stopLoad()
+          setPlayerNotice("Refreshing the stream, resuming where you were…")
+          streamCache.clear()
+          freshLookupRequested.current = true
+          window.setTimeout(() => setResolveNonce(n => n + 1), 400)
+          return true
+        }
         // Stop loading on access denial; do not retry or substitute media endpoints.
         if (status === 401 || status === 403) {
+          if (recoverMidEpisode()) return
           if (advanceStream(activeStream.url)) return
           mediaAccessDenied.current = true
           setAccessDenied(true)
@@ -1030,6 +1051,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           window.setTimeout(() => { if (live) hls?.startLoad(Math.max(0, el.currentTime)) }, 1200 * networkRetries)
           return
         }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && recoverMidEpisode()) return
         if (advanceStream(activeStream.url, data.type !== Hls.ErrorTypes.NETWORK_ERROR)) return
         setBuffering(false)
         setIsPlaying(false)
@@ -2076,15 +2098,10 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       {watchMode && (
         <div data-anidash-watch-page data-movie={m.format === "MOVIE" ? "true" : undefined} className="w-full max-w-[1920px] mx-auto p-2 sm:p-4 lg:p-6">
           <main className="min-w-0 space-y-4" onClick={returnPointerFocus}>
-          <header>
-             <h3 className="text-lg sm:text-2xl font-bold leading-tight">
-               {m.format === "MOVIE" ? "Movie" : "Episode " + selected}
-               {selectedEpisodeTitle && selectedEpisodeTitle !== "Episode " + selected ? " — " + selectedEpisodeTitle : ""}
-             </h3>
-             {metaError && (!selectedEpisodeTitle || selectedEpisodeTitle === "Episode " + selected) && <p className="text-xs text-neutral-400 mt-1">
-               Episode title is temporarily unavailable. <button className="underline" onClick={() => setMetaRevision(v => v + 1)}>Retry metadata</button>
-             </p>}
-           </header>
+          {/* The episode title is shown once, inside the player overlay. */}
+          {metaError && (!selectedEpisodeTitle || selectedEpisodeTitle === "Episode " + selected) && <p className="text-xs text-neutral-400">
+            Episode title is temporarily unavailable. <button className="underline" onClick={() => setMetaRevision(v => v + 1)}>Retry metadata</button>
+          </p>}
 
            {/* Video Player Wrapper */}
           <div
