@@ -186,6 +186,30 @@ const JUSTANIME_SERVERS = ["momo", "onyx", "gigi", "nami", "calm", "revo"] as co
 const streamCache = new Map<string, { at: number, data: any }>()
 const streamErrors = new Map<string, string>()
 const streamInflight = new Map<string, Promise<any | null>>()
+// The server that last started playing for this audio type is tried first next time, so a slow or dead
+// server earlier in the list does not cost 12 s per attempt on every episode.
+const LAST_GOOD = "anidash:lastGoodServer:"
+function lastGoodServer(audio: string): string {
+  try { return (localStorage.getItem(LAST_GOOD + audio) || "").toLowerCase() } catch { return "" }
+}
+function rememberGoodServer(audio: string, server?: string) {
+  try { if (server) localStorage.setItem(LAST_GOOD + audio, server.toLowerCase()) } catch {}
+}
+// Measured on live providers: Calm, Onyx and Revo are served by JustAnime's own fast host and almost always start.
+// Momo goes through an external proxy that is frequently unreachable from datacenter networks, and it is listed first by
+// the provider, so trying it first cost 9-12 s on nearly every episode. Embeds/unknown servers go last.
+const SERVER_RANK: Record<string, number> = { calm: 0, onyx: 1, revo: 2, momo: 6, gigi: 8 }
+function serverRank(server?: string): number {
+  const r = SERVER_RANK[(server || "").toLowerCase()]
+  return r === undefined ? 4 : r
+}
+function byServerRank<T extends { server?: string, type?: string }>(list: T[]): T[] {
+  return list.map((x, i) => ({ x, i })).sort((a, b) => (Number(a.x.type === "embed") - Number(b.x.type === "embed")) || serverRank(a.x.server) - serverRank(b.x.server) || a.i - b.i).map(o => o.x)
+}
+function preferLastGood<T extends { server?: string }>(list: T[], audio: string): T | undefined {
+  const good = lastGoodServer(audio)
+  return (good && list.find(x => (x.server || "").toLowerCase() === good)) || list[0]
+}
 function cachedJson(url: string, ttl = 4 * 60 * 1000): Promise<any | null> {
   const hit = streamCache.get(url)
   if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.data)
@@ -337,6 +361,9 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const [resolveNonce, setResolveNonce] = React.useState(0)
   const freshLookupRequested = React.useRef(false)
   const autoRetries = React.useRef<{ key: string, n: number }>({ key: "", n: 0 })
+  // Mid-episode recovery: re-resolve the same server and resume at the exact second instead of switching servers.
+  const midResumeAt = React.useRef(0)
+  const midRecoveries = React.useRef<{ key: string, n: number }>({ key: "", n: 0 })
   function retrySourceDiscovery() {
     freshLookupRequested.current = true
     setResolveNonce(n => n + 1)
@@ -421,7 +448,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       if (failed.lang || s.lang) return failed.lang === s.lang
       return typeof failed.isDub === "boolean" && s.isDub === failed.isDub
     }
-    const next = streamsRef.current.find(s => !failedStreams.current.has(s.url) && sameLanguage(s))
+    const next = preferLastGood(streamsRef.current.filter(s => !failedStreams.current.has(s.url) && sameLanguage(s)), failed?.isDub ? "dub" : "sub")
     if (next) {
       waitingForMoreSources.current = false
       setError("")
@@ -680,14 +707,15 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           setTracks(Array.isArray(data.tracks) ? data.tracks : [])
           setSegments({ intro: parseSkipInterval(data.intro), outro: parseSkipInterval(data.outro) })
         }
+        incoming.splice(0, incoming.length, ...byServerRank(incoming))
         setStreams(prev => {
           const known = new Set(prev.map(x => x.url))
-          return [...prev, ...incoming.filter(x => !known.has(x.url))]
+          return byServerRank([...prev, ...incoming.filter(x => !known.has(x.url))])
         })
-        streamsRef.current = [...streamsRef.current, ...incoming.filter(x => !streamsRef.current.some(k => k.url === x.url))]
+        streamsRef.current = byServerRank([...streamsRef.current, ...incoming.filter(x => !streamsRef.current.some(k => k.url === x.url))])
         if (!activated) {
           activated = true
-          setActiveStream(incoming[0])
+          setActiveStream(preferLastGood(incoming, audio) || incoming[0])
           setIsLoadingStream(false)
         } else if (waitingForMoreSources.current) {
           const next = incoming.find(x => !failedStreams.current.has(x.url))
@@ -861,7 +889,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
 
     const onLoadedMetadata = async () => {
       setDuration(Number.isFinite(el.duration) ? el.duration : 0)
-      const pos = await resumePromise
+      let pos = await resumePromise
+      if (midResumeAt.current > 0) { pos = midResumeAt.current; midResumeAt.current = 0 }
       if (!live || mediaAccessDenied.current) return
       if (pos > 0 && Number.isFinite(el.duration) && pos < el.duration && el.currentTime < 1) {
         el.currentTime = pos
@@ -901,7 +930,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     const startupWatchdog = window.setTimeout(() => {
       if (!live || mediaAccessDenied.current || hasStarted() || manualPlaybackIntent.current === "pause") return
       // Total startup budget across all servers: 30 s, then stop and say so.
-      noteFailure(activeStream.server, "no video after 12 s")
+      noteFailure(activeStream.server, "no video after 9 s")
       if (Date.now() - startupBegan.current < 30000 && advanceStream(activeStream.url, false)) return
       // Transient upstream hiccups (empty playlist, relay blip) usually clear within seconds: start over
       // with fresh lookups and every server un-hidden, up to twice, before asking the viewer to act.
@@ -923,7 +952,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       setBuffering(false)
       setIsPlaying(false)
       setError("Playback could not start in time. Try another server or SUB/DUB. [" + failureLog.current.join(" | ") + "]")
-    }, 12000)
+    }, 9000)
 
     const streamUrl = activeStream.url
     // Respect media format metadata rather than inferring the format from a provider name.
@@ -972,8 +1001,25 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           return
         }
         // A rejected video/audio/manifest request is not a bandwidth problem.
+        // Provider links (segments, tokens) can expire or hiccup mid-episode. Re-resolve the SAME server and resume at the
+        // same second (up to 3 times per episode) before switching servers, which would restart the viewer's session.
+        const recoverMidEpisode = (): boolean => {
+          if (!hasStarted() || el.currentTime < 5) return false
+          const key = entry.mediaId + ":" + selected + ":" + audio
+          if (midRecoveries.current.key !== key) midRecoveries.current = { key, n: 0 }
+          if (midRecoveries.current.n >= 3) return false
+          midRecoveries.current.n += 1
+          midResumeAt.current = el.currentTime
+          hls?.stopLoad()
+          setPlayerNotice("Refreshing the stream, resuming where you were…")
+          streamCache.clear()
+          freshLookupRequested.current = true
+          window.setTimeout(() => setResolveNonce(n => n + 1), 400)
+          return true
+        }
         // Stop loading on access denial; do not retry or substitute media endpoints.
         if (status === 401 || status === 403) {
+          if (recoverMidEpisode()) return
           if (advanceStream(activeStream.url)) return
           mediaAccessDenied.current = true
           setAccessDenied(true)
@@ -1005,6 +1051,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           window.setTimeout(() => { if (live) hls?.startLoad(Math.max(0, el.currentTime)) }, 1200 * networkRetries)
           return
         }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && recoverMidEpisode()) return
         if (advanceStream(activeStream.url, data.type !== Hls.ErrorTypes.NETWORK_ERROR)) return
         setBuffering(false)
         setIsPlaying(false)
@@ -2051,15 +2098,10 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       {watchMode && (
         <div data-anidash-watch-page data-movie={m.format === "MOVIE" ? "true" : undefined} className="w-full max-w-[1920px] mx-auto p-2 sm:p-4 lg:p-6">
           <main className="min-w-0 space-y-4" onClick={returnPointerFocus}>
-          <header>
-             <h3 className="text-lg sm:text-2xl font-bold leading-tight">
-               {m.format === "MOVIE" ? "Movie" : "Episode " + selected}
-               {selectedEpisodeTitle && selectedEpisodeTitle !== "Episode " + selected ? " — " + selectedEpisodeTitle : ""}
-             </h3>
-             {metaError && (!selectedEpisodeTitle || selectedEpisodeTitle === "Episode " + selected) && <p className="text-xs text-neutral-400 mt-1">
-               Episode title is temporarily unavailable. <button className="underline" onClick={() => setMetaRevision(v => v + 1)}>Retry metadata</button>
-             </p>}
-           </header>
+          {/* The episode title is shown once, inside the player overlay. */}
+          {metaError && (!selectedEpisodeTitle || selectedEpisodeTitle === "Episode " + selected) && <p className="text-xs text-neutral-400">
+            Episode title is temporarily unavailable. <button className="underline" onClick={() => setMetaRevision(v => v + 1)}>Retry metadata</button>
+          </p>}
 
            {/* Video Player Wrapper */}
           <div
@@ -2194,6 +2236,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                 if (mediaAccessDenied.current) return
                 playbackStarted.current = true
                 autoRetries.current.n = 0
+                if (activeStream && activeStream.type !== "embed") rememberGoodServer(activeStream.isDub ? "dub" : "sub", activeStream.server)
                 if (hlsInstance.current) {
                   hlsInstance.current.config.maxMaxBufferLength = PLAYER_BUFFER_TARGET
                   hlsInstance.current.config.maxBufferLength = PLAYER_BUFFER_TARGET
