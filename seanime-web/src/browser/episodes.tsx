@@ -846,6 +846,16 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         if(!live)return
         if(map){setFillers(prev=>({...prev,...map}));setFillerPages(prev=>prev[p]?prev:{...prev,[p]:true})}
         if(!had)await new Promise(r=>setTimeout(r,350))
+        if(!map&&p===first){
+          // The page being watched matters most: retry it a couple of times (Jikan rate-limits bursts).
+          for(const wait of [2500,7000]){
+            await new Promise(r=>setTimeout(r,wait))
+            if(!live)return
+            const again=await loadFillerPage(mal,p)
+            if(!live)return
+            if(again){setFillers(prev=>({...prev,...again}));setFillerPages(prev=>({...prev,[p]:true}));break}
+          }
+        }
       }
     })()
     return()=>{live=false}
