@@ -8,6 +8,8 @@ export async function refreshCurrentBuild(force=false):Promise<boolean>{
  const url=new URL(window.location.href)
  // The URL also protects against automatic reload loops when sessionStorage is unavailable.
  if(!force&&url.searchParams.has("__ad_refresh"))return false
+ // Never yank the page away from a video that is currently playing; a chunk error elsewhere can wait until playback stops.
+ if(!force){try{if(Array.from(document.querySelectorAll("video")).some(v=>!v.paused&&!v.ended&&v.readyState>2)){try{const k="anidash:playerLog";const r=JSON.parse(localStorage.getItem(k)||"[]");r.push([Date.now(),"chunk-reload-skipped","playing"]);localStorage.setItem(k,JSON.stringify(r.slice(-80)))}catch{}return false}}catch{}}
  try{const previous=Number(sessionStorage.getItem(recoveryKey)||0);if(!force&&Date.now()-previous<60000)return false;sessionStorage.setItem(recoveryKey,String(Date.now()))}catch{}
  try{
   if("serviceWorker" in navigator){

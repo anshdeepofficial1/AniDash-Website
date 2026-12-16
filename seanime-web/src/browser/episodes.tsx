@@ -1,6 +1,8 @@
 import { episodeLoader, prepareEpisode } from "./next-episode"
 import { list } from "./transport"
 import { cachedEpisodeMetadata, cachedEpisodePage, loadEpisodePage, type Metadata } from "./episode-metadata-cache"
+import { installGlobalPlayerLog, playerLogText, plog } from "./player-log"
+import { cachedFillerPage, loadFillerPage, type FillerMap } from "./filler"
 import { getEpisodeResume, localResume, persistPlayback, syncPlayback } from "./resume"
 import React from "react"
 import { useRouter } from "@/lib/navigation"
@@ -323,6 +325,7 @@ function formatSeconds(secs: number) {
 
 export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; watchEpisode?: number }) {
   const router = useRouter()
+  React.useEffect(() => { installGlobalPlayerLog() }, [])
   const watchMode = watchEpisode !== undefined
   const m = entry.media!
   const rows = entry.episodes || []
@@ -335,7 +338,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   )
   const [selectedServer, setSelectedServer] = React.useState<string>(DEFAULT_SERVER)
   const [requireHindi,setRequireHindi]=React.useState(initial.preferences?.preferredAudio === "hindi" || initial.preferences?.pairedHindiEnabled === true)
-  const pairedSource = String(initial.preferences?.pairedSource || "").toLowerCase()
+  // Read once per episode: a background preference sync must never restart the video that is playing.
+  const pairedSource = React.useMemo(() => String(getStore().preferences?.pairedSource || "").toLowerCase(), [watchEpisode])
   const [serverMap, setServerMap] = React.useState<Record<string, { sub?: boolean; dub?: boolean }>>({})
   const [streams, setStreams] = React.useState<StreamSource[]>([])
   const [activeStream, setActiveStream] = React.useState<StreamSource | null>(null)
@@ -440,6 +444,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const waitingForMoreSources = React.useRef(false)
   streamsRef.current = streams
   const advanceStream = React.useCallback((failedUrl: string, hideServer = true): boolean => {
+    plog("advance-stream", hideServer ? "hide" : "keep")
     failedStreams.current.add(failedUrl)
     const failed = streamsRef.current.find(s => s.url === failedUrl)
     if (hideServer && failed && failed.type !== "embed") markServerDead(failed.server)
@@ -769,6 +774,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     setSourceReport(null)
     failedStreams.current.clear()
     streamsRef.current = []
+    plog("resolve", "ep" + selected + " " + audio + (selectedServer ? " server=" + selectedServer : "") + " nonce=" + resolveNonce)
     stillResolving.current = true
     waitingForMoreSources.current = false
     setStreams([])
@@ -819,7 +825,44 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     return()=>controller.abort()
   },[watchMode,warmWindow,selected,total,audio,selectedServer,autoNext,requireHindi,activeStream?.type,warmRevision])
   React.useEffect(()=>{if(!nextReady)return;const timer=window.setTimeout(()=>{setNextReady(false);setWarmRevision(v=>v+1)},Math.max(0,38000-(Date.now()-(warmNext.current?.at||Date.now()))));return()=>clearTimeout(timer)},[nextReady,selected,audio,selectedServer])
-  const showNext=watchMode&&autoNext&&selected<total&&!nextCanceled&&!requireHindi&&activeStream?.type!=="embed"&&(nearEnd||episodeEnded)
+  // Filler / recap flags (Jikan, via /api/episode-metadata?filler=1): loaded one page of 100 episodes at a time, cached locally.
+  const [fillers,setFillers]=React.useState<FillerMap>({})
+  const [fillerPages,setFillerPages]=React.useState<Record<number,true>>({})
+  const [fillerAsk,setFillerAsk]=React.useState(false)
+  const [fillerDismissed,setFillerDismissed]=React.useState(false)
+  React.useEffect(()=>{setFillers({});setFillerPages({})},[m.idMal])
+  React.useEffect(()=>{
+    const mal=Number(m.idMal)
+    if(!mal||!total)return
+    let live=true
+    const last=Math.min(30,Math.ceil(total/100))
+    const first=Math.min(last,Math.max(1,Math.ceil(selected/100)))
+    const order=[first,...Array.from({length:last},(_,i)=>i+1).filter(p=>p!==first).sort((a,b)=>Math.abs(a-first)-Math.abs(b-first))]
+    void (async()=>{
+      for(const p of order){
+        if(!live)return
+        const had=!!cachedFillerPage(mal,p)
+        const map=await loadFillerPage(mal,p)
+        if(!live)return
+        if(map){setFillers(prev=>({...prev,...map}));setFillerPages(prev=>prev[p]?prev:{...prev,[p]:true})}
+        if(!had)await new Promise(r=>setTimeout(r,350))
+      }
+    })()
+    return()=>{live=false}
+  },[m.idMal,total,Math.ceil(selected/100)])
+  const kindOf=(n:number):"filler"|"recap"|undefined=>fillers[n]??(metadata[n]?.filler?"filler":metadata[n]?.recap?"recap":undefined)
+  React.useEffect(()=>{setFillerAsk(false);setFillerDismissed(false)},[selected])
+  // The run of consecutive filler episodes that starts with the next episode.
+  const nextRun=(()=>{
+    if(!watchMode||selected>=total||kindOf(selected+1)!=="filler")return null
+    let end=selected+1
+    while(end<total&&kindOf(end+1)==="filler")end++
+    const known=end>=total||!!fillerPages[Math.ceil((end+1)/100)]
+    return{from:selected+1,end,count:end-selected,canon:end<total&&known?end+1:null,reachesLatest:end>=total,known}
+  })()
+  const goNext=()=>{if(nextRun){setFillerDismissed(false);setFillerAsk(true);return}openEpisode(selected+1)}
+  const showFiller=!!nextRun&&!requireHindi&&activeStream?.type!=="embed"&&!fillerDismissed&&(fillerAsk||(autoNext&&!nextCanceled&&(nearEnd||episodeEnded)))
+  const showNext=watchMode&&autoNext&&selected<total&&!nextCanceled&&!requireHindi&&activeStream?.type!=="embed"&&(nearEnd||episodeEnded)&&!nextRun
   // Relayed streams are prepared when opened, so they can start the countdown too; after the video ends, go on regardless.
   const nextCanStart=nextReady||nextDeferred||episodeEnded
   React.useEffect(()=>{
@@ -1003,6 +1046,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
         // A rejected video/audio/manifest request is not a bandwidth problem.
         // Provider links (segments, tokens) can expire or hiccup mid-episode. Re-resolve the SAME server and resume at the
         // same second (up to 3 times per episode) before switching servers, which would restart the viewer's session.
+        plog("hls-error", String(data.details || "") + " " + (status || "") + (data.fatal ? " fatal" : "") + " t=" + Math.round(el.currentTime))
         const recoverMidEpisode = (): boolean => {
           if (!hasStarted() || el.currentTime < 5) return false
           const key = entry.mediaId + ":" + selected + ":" + audio
@@ -1010,6 +1054,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
           if (midRecoveries.current.n >= 3) return false
           midRecoveries.current.n += 1
           midResumeAt.current = el.currentTime
+          plog("mid-recover", "n=" + midRecoveries.current.n + " t=" + Math.round(el.currentTime))
           hls?.stopLoad()
           setPlayerNotice("Refreshing the stream, resuming where you were…")
           streamCache.clear()
@@ -1775,7 +1820,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
       el.muted = false
       el.volume = Math.max(0, Math.min(1, el.volume + (e.code === "ArrowUp" ? 0.05 : -0.05)))
     }
-    else if (e.code === "KeyN" && selected < total) openEpisode(selected + 1)
+    else if (e.code === "KeyN" && selected < total) goNext()
     else if (e.code === "KeyC") toggleSubtitles()
     else if (e.code === "KeyM") toggleMute()
     else if (e.code === "KeyF") toggleFullscreen()
@@ -1833,7 +1878,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     ...(episodeDate ? [["Aired", episodeDate]] : []),
     ...(duration > 0 ? [["Runtime", formatSeconds(duration)]] : typeof mediaDetails.duration === "number" && mediaDetails.duration > 0 ? [["Typical runtime", mediaDetails.duration + " min"]] : []),
     ["Audio", displayedAudio],
-    ...(metadata[selected]?.filler === true ? [["Episode type", "Filler"]] : metadata[selected]?.recap === true ? [["Episode type", "Recap"]] : [])
+    ...(kindOf(selected) === "filler" ? [["Episode type", "Filler"]] : kindOf(selected) === "recap" ? [["Episode type", "Recap"]] : [])
   ]
 
   const nextAiring = m.nextAiringEpisode
@@ -2028,7 +2073,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                     key={n}
                     aria-label={"Watch episode " + n}
                     onClick={() => openEpisode(n)}
-                    className="group text-left flex items-center gap-3 p-3 rounded-xl border bg-[--paper] hover:bg-[--subtle] hover:border-[--brand] transition min-w-0"
+                    className={"group text-left flex items-center gap-3 p-3 rounded-xl border bg-[--paper] hover:bg-[--subtle] hover:border-[--brand] transition min-w-0" + (kindOf(n) === "filler" ? " border-amber-400/50" : "")}
                   >
                     <div className="relative shrink-0 w-28 sm:w-32 aspect-video rounded-lg overflow-hidden bg-[--subtle] flex items-center justify-center">
                       {thumb ? (
@@ -2058,8 +2103,8 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                       <p className="font-medium text-sm line-clamp-2">
                         {md?.title || e.episodeTitle || "Episode " + n}
                       </p>
-                      {md?.filler && <span className="text-xs text-amber-400">Filler</span>}
-                      {md?.recap && <span className="text-xs text-[--muted]">Recap</span>}
+                      {kindOf(n) === "filler" && <span className="inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-400">FILLER</span>}
+                      {kindOf(n) === "recap" && <span className="inline-block rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">RECAP</span>}
                     </div>
                     <LuPlay className="shrink-0 size-4 text-[--muted] group-hover:text-white" />
                   </button>
@@ -2301,6 +2346,16 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
               <div className="mt-3 flex gap-2"><button type="button" className="flex-1 rounded-md bg-white py-2 text-xs font-semibold text-black" onClick={()=>{if(transitioned.current)return;transitioned.current=true;record(true,true);openEpisode(selected+1,true)}}>Play now</button>{nextFailed&&<button type="button" className="rounded-md border border-white/30 px-2 py-2 text-xs" onClick={()=>setWarmRevision(v=>v+1)}>Retry</button>}<button type="button" className="rounded-md border border-white/30 px-3 py-2 text-xs" onClick={()=>setNextCanceled(true)}>Cancel</button></div>
               {nextCanStart&&<div className="mt-2 h-1 overflow-hidden rounded bg-white/20"><div className="h-full bg-white transition-all" style={{width:(nextCount/3*100)+"%"}}/></div>}
             </div>}
+            {showFiller&&nextRun&&<div role="dialog" aria-label="Filler episode ahead" className="absolute bottom-16 right-3 sm:bottom-20 sm:right-6 z-[36] w-[min(92%,390px)] rounded-xl border border-amber-400/60 bg-neutral-950/95 p-3 text-white shadow-2xl cursor-auto">
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-400">Filler ahead</p>
+              <p className="mt-1 text-sm font-semibold">{nextRun.count===1?"Episode "+nextRun.from+" is a filler episode.":"Episodes "+nextRun.from+"–"+nextRun.end+" are filler ("+nextRun.count+" in a row)."}</p>
+              <p className="mt-1 text-xs text-neutral-300">{nextRun.canon?(nextRun.count===1?"Only the next episode is filler; episode "+nextRun.canon+" is back to the main story.":"Episode "+nextRun.canon+" is the next main-story episode."):nextRun.reachesLatest?"These are the latest released episodes, so there is no main-story episode after them yet.":"More fillers may follow; the rest of the list is still loading."}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" className="flex-1 rounded-md bg-white py-2 text-xs font-semibold text-black" onClick={()=>{if(transitioned.current)return;transitioned.current=true;record(true,true);openEpisode(nextRun.from,true)}}>Watch filler</button>
+                {nextRun.canon&&<button type="button" className="flex-1 rounded-md bg-amber-400 py-2 text-xs font-semibold text-black" onClick={()=>{if(transitioned.current)return;transitioned.current=true;record(true,true);openEpisode(nextRun.canon!,true)}}>{nextRun.count===1?"Skip filler → Ep "+nextRun.canon:"Skip "+nextRun.count+" fillers → Ep "+nextRun.canon}</button>}
+                <button type="button" className="rounded-md border border-white/30 px-3 py-2 text-xs" onClick={()=>{setFillerAsk(false);setFillerDismissed(true)}}>Not now</button>
+              </div>
+            </div>}
             {episodeEnded&&selected===total&&m.status==="FINISHED"&&suggestions.length>0&&<div className="absolute inset-0 z-[35] flex flex-col justify-center gap-3 overflow-y-auto bg-black/90 p-4 text-white sm:p-8"><div><p className="text-xs text-neutral-400">Series completed</p><h2 className="text-lg font-bold sm:text-2xl">Watch something next</h2></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{suggestions.map(item=><button type="button" key={item.id} onClick={()=>router.push("/entry?id="+item.id)} className="min-w-0 text-left"><img src={item.bannerImage||item.coverImage?.large} alt="" className="aspect-video w-full rounded-lg object-cover"/><p className="mt-1 line-clamp-2 text-xs font-semibold">{item.title?.english||item.title?.userPreferred||item.title?.romaji}</p></button>)}</div><button type="button" className="self-start rounded border px-3 py-1 text-xs" onClick={()=>setEpisodeEnded(false)}>Dismiss</button></div>}
             {(controlsVisible || playerMenu) && (
               <div className="absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 bg-gradient-to-b from-black/85 to-transparent px-3 pb-10 pt-3 sm:px-6 sm:pt-5 pointer-events-none">
@@ -2425,7 +2480,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                 <button type="button" className={controlClass + (playerMenu === "subtitles" || playerMenu === "appearance" ? " bg-white/20" : "")} aria-label={"Subtitles: " + (subtitlesEnabled ? captionLabel : "Off")} aria-expanded={playerMenu === "subtitles" || playerMenu === "appearance"} onClick={() => setPlayerMenu(playerMenu === "subtitles" || playerMenu === "appearance" ? null : "subtitles")}><LuCaptions className="size-5" /></button>
                 <button type="button" className={controlClass + (pipActive ? " bg-white/20" : "")} title={pipSupported ? "Picture-in-Picture" : "Picture-in-Picture unavailable"} aria-label="Picture-in-Picture" aria-pressed={pipActive} disabled={!pipSupported || !duration} onClick={() => void togglePip()}><PipIcon /></button>
                 <button type="button" className={controlClass + (playerMenu === "settings" || playerMenu === "quality" || playerMenu === "speed" ? " bg-white/20" : "")} aria-label="Player settings" aria-expanded={playerMenu === "settings" || playerMenu === "quality" || playerMenu === "speed"} onClick={() => setPlayerMenu(playerMenu === "settings" || playerMenu === "quality" || playerMenu === "speed" ? null : "settings")}><LuSettings className="size-5" /></button>
-                <button type="button" className={controlClass + " hidden sm:grid"} aria-label="Next episode" disabled={selected >= total} onClick={() => openEpisode(selected + 1)}><NextIcon /></button>
+                <button type="button" className={controlClass + " hidden sm:grid"} aria-label="Next episode" disabled={selected >= total} onClick={() => goNext()}><NextIcon /></button>
 
                 <button type="button" className={controlClass} aria-label="Fullscreen" onClick={toggleFullscreen}><LuMaximize className="size-5" /></button>
               </div>
@@ -2466,7 +2521,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                 <span className="rounded-md bg-white/10 px-2 py-1 text-[11px] text-neutral-300">{displayedAudio}</span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400"><span className="rounded-md border border-neutral-700 px-2 py-1">Current source: {activeStream?.server||"Not selected"}</span>{pairedSource&&<span>Android preference: {pairedSource}</span>}{requireHindi&&<span>Hindi preferred</span>}</div>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400"><span className="rounded-md border border-neutral-700 px-2 py-1">Current source: {activeStream?.server||"Not selected"}</span>{pairedSource&&<span>Android preference: {pairedSource}</span>}{requireHindi&&<span>Hindi preferred</span>}<button type="button" className="rounded-md border border-neutral-700 px-2 py-1 hover:bg-neutral-800" onClick={()=>{const t=playerLogText();(navigator.clipboard?.writeText(t)||Promise.reject()).then(()=>setPlayerNotice("Playback log copied."),()=>setPlayerNotice("Could not copy the log."))}}>Copy playback log</button></div>
               {/* SUB Channel Row */}
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-300 w-14 shrink-0">
@@ -2676,20 +2731,20 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                     <div className="grid grid-cols-5 gap-1.5">
                       {navigatorRows.map(e => {
                         const n=e.episodeNumber, active=n===selected
-                        return <button key={n} type="button" aria-current={active ? "true" : undefined} aria-label={"Episode " + n} title={metadata[n]?.title || e.episodeTitle || "Episode " + n} onClick={() => { if (!active) openEpisode(n) }} className={`min-w-0 h-10 rounded-md text-xs sm:text-sm font-semibold tabular-nums transition focus-visible:outline focus-visible:outline-white ${active ? "bg-white text-black" : "bg-neutral-800/80 text-neutral-200 hover:bg-neutral-700"}`}>{n}</button>
+                        return <button key={n} type="button" aria-current={active ? "true" : undefined} aria-label={"Episode " + n + (kindOf(n) ? " (" + kindOf(n) + ")" : "")} title={(kindOf(n) === "filler" ? "Filler · " : kindOf(n) === "recap" ? "Recap · " : "") + (metadata[n]?.title || e.episodeTitle || "Episode " + n)} onClick={() => { if (!active) openEpisode(n) }} className={`min-w-0 h-10 rounded-md text-xs sm:text-sm font-semibold tabular-nums transition focus-visible:outline focus-visible:outline-white ${active ? (kindOf(n) === "filler" ? "bg-white text-black ring-2 ring-amber-400" : "bg-white text-black") : kindOf(n) === "filler" ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/60 hover:bg-amber-500/30" : kindOf(n) === "recap" ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/40 hover:bg-sky-500/25" : "bg-neutral-800/80 text-neutral-200 hover:bg-neutral-700"}`}>{n}</button>
                       })}
                     </div>
                   ) : <div className="space-y-1.5">
                     {navigatorRows.map(e => {
                       const n=e.episodeNumber, active=n===selected, md=metadata[n], art=md?.image || thumbnails.get(n) || e.episodeMetadata?.image
-                      return <button key={n} type="button" aria-current={active ? "true" : undefined} aria-label={"Episode " + n} onClick={() => { if (!active) openEpisode(n) }} className={`w-full flex items-center gap-2 rounded-lg border p-2 text-left transition ${active ? "border-white/60 bg-white/10" : "border-transparent hover:bg-neutral-800"}`}>
+                      return <button key={n} type="button" aria-current={active ? "true" : undefined} aria-label={"Episode " + n} onClick={() => { if (!active) openEpisode(n) }} className={`w-full flex items-center gap-2 rounded-lg border p-2 text-left transition ${active ? "border-white/60 bg-white/10" : kindOf(n) === "filler" ? "border-amber-400/40 bg-amber-500/5 hover:bg-amber-500/10" : "border-transparent hover:bg-neutral-800"}`}>
                         <div className="w-20 aspect-video shrink-0 rounded bg-neutral-900 overflow-hidden grid place-items-center">{art ? <img src={art} alt="" loading="lazy" className="w-full h-full object-cover" /> : <LuPlay className="size-4 text-neutral-500" />}</div>
-                        <div className="flex-1 min-w-0"><p className="text-xs font-semibold">{active ? "Playing · " : ""}Episode {n}</p><p className="text-xs text-neutral-400 line-clamp-2 mt-1">{md?.title || e.episodeTitle || "Episode " + n}</p></div>
+                        <div className="flex-1 min-w-0"><p className="text-xs font-semibold">{active ? "Playing · " : ""}Episode {n}{kindOf(n) === "filler" && <span className="ml-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">FILLER</span>}{kindOf(n) === "recap" && <span className="ml-2 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">RECAP</span>}</p><p className="text-xs text-neutral-400 line-clamp-2 mt-1">{md?.title || e.episodeTitle || "Episode " + n}</p></div>
                       </button>
                     })}
                   </div>}
                 </div>
-                <div className="px-4 py-3 border-t border-neutral-800 text-xs text-neutral-400 flex justify-between gap-2"><span>{navigatorRows.length} episodes in range</span>{currentArc && <span className="truncate" title={currentArc.title}>{currentArc.title}</span>}</div>
+                <div className="px-4 py-3 border-t border-neutral-800 text-xs text-neutral-400 flex justify-between gap-2"><span>{navigatorRows.length} episodes in range{Object.keys(fillers).length > 0 && <span className="ml-2"><span className="inline-block size-2 rounded-sm bg-amber-400 align-middle" /> Filler <span className="ml-1 inline-block size-2 rounded-sm bg-sky-400 align-middle" /> Recap</span>}</span>{currentArc && <span className="truncate" title={currentArc.title}>{currentArc.title}</span>}</div>
               </section>
             )}
           </aside>

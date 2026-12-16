@@ -16,6 +16,23 @@ export default async function handler(req,res){
  if(req.method!=="GET")return res.status(405).json({error:"GET only"});
  const mal=Number(req.query?.id),id=Number(req.query?.anilist),page=Number(req.query?.page||1);
  if((!positive(mal)&&!positive(id))||!Number.isSafeInteger(page)||page<1||page>30)return res.status(400).json({error:"Invalid anime ID or page"});
+ // Filler/recap flags only (one Jikan page = 100 episodes). Kept in this function: Vercel Hobby allows 12 functions.
+ if(String(req.query?.filler)==="1"){
+  if(!positive(mal)||!Number.isSafeInteger(page)||page<1||page>30)return res.status(400).json({error:"Invalid anime ID or page"});
+  const fkey="filler:"+mal+":"+page,hit=cache.get(fkey);
+  const sendFiller=data=>{res.setHeader("Cache-Control","public, max-age=3600, s-maxage=43200, stale-while-revalidate=604800");return res.status(200).json({episodes:data})};
+  if(hit&&Date.now()-hit.at<43200000)return sendFiller(hit.data);
+  try{
+   const d=await json("https://api.jikan.moe/v4/anime/"+mal+"/episodes?page="+page);
+   if(!Array.isArray(d.data))throw Error("Invalid data");
+   const rows=d.data.filter(e=>Number.isSafeInteger(e.mal_id)&&(e.filler===true||e.recap===true)).map(e=>({number:e.mal_id,filler:e.filler===true,recap:e.recap===true}));
+   if(cache.size>100)cache.delete(cache.keys().next().value);cache.set(fkey,{at:Date.now(),data:rows});
+   return sendFiller(rows);
+  }catch{
+   if(hit)return sendFiller(hit.data);
+   res.setHeader("Cache-Control","no-store");return res.status(503).json({error:"Filler data temporarily unavailable"});
+  }
+ }
  const key="page:"+id+":"+mal+":"+page,old=cache.get(key);
  const send=data=>{res.setHeader("Cache-Control","public, max-age=300, s-maxage=1800, stale-while-revalidate=86400");return res.status(200).json({episodes:data})};
  if(old&&Date.now()-old.at<1800000)return send(old.data);
