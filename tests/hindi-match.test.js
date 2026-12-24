@@ -53,3 +53,28 @@ test("Dr. Stone New World maps to site season 3, Part 2 is offset", () => {
   assert.equal(pick2(lists, { explicit: 3, total: 11, episode: 2, baseTitleHasSubtitle: true }), "https://animehindi.fun/episodes/dr-stone-3x2");
   assert.equal(pick2(lists, { explicit: 3, total: 12, episode: 1, baseTitleHasSubtitle: true, secondPart: true }), "https://animehindi.fun/episodes/dr-stone-3x12");
 });
+
+import { partOffset } from "../server/hindi.js";
+test("Part 3 of a split season maps past the earlier parts, never back to Part 1", async () => {
+  const lists = new Map([[4, Array.from({ length: 24 }, (_, i) => `https://animehindi.fun/episodes/dr-stone-4x${i + 1}`)]]);
+  // 11 + 11 episodes came before Part 3; only 2 of Part 3 are uploaded
+  assert.equal(pick2(lists, { explicit: 4, total: 0, episode: 2, offset: 22 }), "https://animehindi.fun/episodes/dr-stone-4x24");
+  assert.equal(pick2(lists, { explicit: 4, total: 0, episode: 3, offset: 22 }), null);
+  assert.equal(pick2(lists, { explicit: 4, total: 11, episode: 2, offset: 11 }), "https://animehindi.fun/episodes/dr-stone-4x13");
+  const two = new Map([[3, lists.get(4).slice(0, 11)], [4, lists.get(4)]]);
+  assert.equal(pick2(two, { explicit: 4, total: 11, episode: 1, offset: 11 }), "https://animehindi.fun/episodes/dr-stone-4x12");
+  // per-part lists (shorter than the offset) keep plain numbering
+  assert.equal(pick2(new Map([[4, lists.get(4).slice(0, 11)]]), { explicit: 4, total: 11, episode: 3, offset: 22 }), "https://animehindi.fun/episodes/dr-stone-4x3");
+});
+test("partOffset sums same-season prequels only", async () => {
+  const db = {
+    3: { id: 3, title: { romaji: "Dr. Stone: Science Future Part 3" }, relations: { edges: [{ relationType: "PREQUEL", node: { id: 2, format: "TV", episodes: 11, title: { romaji: "Dr. Stone: Science Future Part 2" } } }] } },
+    2: { id: 2, title: { romaji: "Dr. Stone: Science Future Part 2" }, relations: { edges: [{ relationType: "PREQUEL", node: { id: 1, format: "TV", episodes: 11, title: { romaji: "Dr. Stone: Science Future" } } }] } },
+    1: { id: 1, title: { romaji: "Dr. Stone: Science Future" }, relations: { edges: [{ relationType: "PREQUEL", node: { id: 0, format: "TV", episodes: 11, title: { romaji: "Dr. Stone: New World" } } }] } },
+  };
+  const get = async id => db[id];
+  assert.equal(await partOffset(3, get), 22);
+  assert.equal(await partOffset(2, get), 11);
+  assert.equal(await partOffset(1, get), 0);
+  assert.equal(await partOffset(99, async () => { throw new Error("down"); }), null);
+});
