@@ -362,6 +362,22 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
   const [playerNotice, setPlayerNotice] = React.useState("")
   const [toast, setToast] = React.useState("")
   const [sourceReport, setSourceReport] = React.useState<{ name: string, reason: string }[] | null>(null)
+  const [diagText, setDiagText] = React.useState("")
+  // Asks the server which video providers and the media relay answer right now (status codes only, no stream URLs).
+  const runServerCheck = React.useCallback(async () => {
+    setDiagText("Checking servers…")
+    try {
+      const r = await fetch("/api/justanime?action=health&timeout=15000", { signal: AbortSignal.timeout(30000) })
+      const d = await r.json() as { gatewayConfigured?: boolean, mediaRelay?: { status?: number, error?: string }, providers?: { name: string, direct?: { status: number, ms: number, error?: string }, gateway?: { status: number, ms: number } }[] }
+      const line = (x?: { status: number, ms: number, error?: string }) => x ? (x.status ? "HTTP " + x.status + " " + x.ms + "ms" : (x.error || "no answer")) : "-"
+      const text = [
+        "Media relay: " + (d.mediaRelay ? (d.mediaRelay.status === 200 ? "OK" : d.mediaRelay.error || "HTTP " + d.mediaRelay.status) : "not set"),
+        ...(d.providers || []).map(p => p.name + ": direct " + line(p.direct) + (p.gateway ? " · gateway " + line(p.gateway) : "")),
+      ].join("\n")
+      setDiagText(text)
+      plog("server-check", text.replace(/\n/g, " ; "))
+    } catch (e) { setDiagText("Server check failed: " + String((e as Error)?.message || e)) }
+  }, [])
   const [resolveNonce, setResolveNonce] = React.useState(0)
   const freshLookupRequested = React.useRef(false)
   const autoRetries = React.useRef<{ key: string, n: number }>({ key: "", n: 0 })
@@ -1620,7 +1636,7 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
     setLangEmbeds([])
     const t = m.title?.english || m.title?.romaji || ""
     if (!t || !selected) return
-    const qs = "kind=" + (m.format === "MOVIE" ? "movie" : "tv") + "&episode=" + selected + "&title=" + encodeURIComponent(t) + "&alt=" + encodeURIComponent(m.title?.romaji || "") + "&total=" + (m.episodes || 0) + "&syn=" + encodeURIComponent(((m.synonyms || []) as string[]).filter(x => /[A-Za-z]/.test(x)).slice(0, 4).join("|"))
+    const qs = "id=" + m.id + "&kind=" + (m.format === "MOVIE" ? "movie" : "tv") + "&episode=" + selected + "&title=" + encodeURIComponent(t) + "&alt=" + encodeURIComponent(m.title?.romaji || "") + "&total=" + (m.episodes || 0) + "&syn=" + encodeURIComponent(((m.synonyms || []) as string[]).filter(x => /[A-Za-z]/.test(x)).slice(0, 4).join("|"))
     fetch("/api/justanime?action=hindi&" + qs, { signal: AbortSignal.timeout(20000) })
       .then(r => (r.ok ? (r.json() as Promise<{ embeds?: Array<{ url: string; name?: string; id?: string; lang?: string }> }>) : null))
       .then(d => {
@@ -2213,10 +2229,12 @@ export function BrowserEpisodes({ entry, watchEpisode }: { entry: Anime_Entry; w
                     </div>
                   </div>
                 )}
+                {diagText && <pre className="max-w-md whitespace-pre-wrap text-left text-[11px] text-neutral-300">{diagText}</pre>}
                 {accessDenied && <p className="text-xs text-neutral-400 max-w-md">This source refused the request. Other sources were tried automatically; you can pick another server or an embed player below.</p>}
                 <div className="flex flex-wrap justify-center gap-2">
                   {activeStream?.url && <Button size="sm" intent="gray-outline" onClick={() => { failedStreams.current.clear(); mediaAccessDenied.current = false; setAccessDenied(false); setError(""); if (activeStream?.type !== "embed" && (!video.current || video.current.currentTime <= 0)) retrySourceDiscovery(); else setPlaybackRevision(n => n + 1) }}>Retry playback</Button>}
                   {!activeStream?.url && !requireHindi && <Button size="sm" intent="gray-outline" onClick={retrySourceDiscovery}>Retry source discovery</Button>}
+                  <Button size="sm" intent="gray-outline" onClick={() => { void runServerCheck() }}>Check servers</Button>
                   <Button
                     size="sm"
                     intent="white"

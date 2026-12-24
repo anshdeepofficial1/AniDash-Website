@@ -150,13 +150,18 @@ async function findSeries(titles, movie) {
 }
 
 // Pick which site season an AniList entry corresponds to. Returns the episode page URL or null.
-export function pickEpisode(lists, { explicit = 0, total = 0, episode = 1, baseTitleHasSubtitle = false, secondPart = false }) {
+export function pickEpisode(lists, { explicit = 0, total = 0, episode = 1, baseTitleHasSubtitle = false, secondPart = false, offset = 0 }) {
   const seasons = [...lists.keys()].sort((a, b) => a - b);
   if (!seasons.length) return null;
   const at = (s, ep = episode) => lists.get(s)?.find(u => episodeNumberOf(u) === ep) || lists.get(s)?.[ep - 1] || null;
-  if (seasons.length === 1) return at(seasons[0]);
+  // `offset` = episodes of the earlier parts/cours of the same season (from AniList PREQUEL links). When the site's
+  // season already holds those earlier parts, this part's episode N is site episode N+offset, or not uploaded yet.
+  // Never fall back to an earlier episode: that is how "Part 3 episode 2" used to open Part 1 episode 2.
+  const merged = s => offset > 0 && (lists.get(s)?.length || 0) >= offset;
+  if (seasons.length === 1) return merged(seasons[0]) ? at(seasons[0], episode + offset) : at(seasons[0]);
   if (explicit && lists.has(explicit)) {
     const len = lists.get(explicit).length;
+    if (merged(explicit)) return at(explicit, episode + offset);
     // Split cour: AniList lists Part 2 separately, the site has one long season.
     if (secondPart && total && len > total) return at(explicit, episode + (len - total));
     return at(explicit);
@@ -169,6 +174,46 @@ export function pickEpisode(lists, { explicit = 0, total = 0, episode = 1, baseT
   if (!matches.length && !baseTitleHasSubtitle && total <= lists.get(seasons[0]).length) return at(seasons[0]);
   if (matches.length > 1 && !baseTitleHasSubtitle) return at(matches[0]);
   return null; // ambiguous: better no Hindi button than the wrong season
+}
+
+// ---- Part / cour offset from AniList ---------------------------------------------------------------
+// AniList lists "Part 2" / "Part 3" as separate entries, animehindi.fun keeps one long season.
+const partless = t => tokensOf(String(t || "").replace(/\b(part|cour)\s*\d+\b/gi, " ")).join(" ");
+const sameSeason = (a, b) => {
+  const x = [a?.romaji, a?.english].map(partless).filter(Boolean), y = [b?.romaji, b?.english].map(partless).filter(Boolean);
+  return x.some(t => y.includes(t));
+};
+const MEDIA_QUERY = "query($id:Int){Media(id:$id,type:ANIME){id format episodes title{romaji english} relations{edges{relationType node{id type format episodes title{romaji english}}}}}}";
+async function anilistMedia(id) {
+  const r = await fetch("https://graphql.anilist.co", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ query: MEDIA_QUERY, variables: { id } }), signal: AbortSignal.timeout(6000) });
+  if (!r.ok) throw new Error("anilist " + r.status);
+  const m = (await r.json())?.data?.Media;
+  if (!m) throw new Error("no media");
+  return m;
+}
+const offsetCache = new Map();
+/** Episodes that came before this entry inside the same named season (0 for a first part). null = unknown. */
+export async function partOffset(id, getMedia = anilistMedia) {
+  id = Number(id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const hit = offsetCache.get(id);
+  if (hit && Date.now() - hit.at < 6 * 3600000) return hit.value;
+  let value = null;
+  try {
+    let current = await getMedia(id), sum = 0;
+    const seen = new Set([current.id]);
+    for (let hop = 0; hop < 6; hop++) {
+      const pre = (current.relations?.edges || []).find(e => e.relationType === "PREQUEL" && e.node?.type !== "MANGA" && ["TV", "TV_SHORT", "ONA"].includes(e.node?.format) && sameSeason(e.node.title, current.title) && !seen.has(e.node.id));
+      if (!pre) break;
+      seen.add(pre.node.id);
+      sum += Number(pre.node.episodes) || 0;
+      current = await getMedia(pre.node.id);
+    }
+    value = sum;
+  } catch { value = null; }
+  if (offsetCache.size > 200) offsetCache.clear();
+  if (value !== null) offsetCache.set(id, { at: Date.now(), value });
+  return value;
 }
 
 async function resolveEpisodeUrl(series, opts) {
@@ -196,13 +241,14 @@ export async function hindiHandler(req, res) {
   const episode = Math.max(1, Math.min(5000, parseInt(req.query.episode, 10) || 1));
   const movie = req.query.kind === "movie";
   const none = { sources: [], embeds: [], available: false };
+  const offset = movie ? 0 : (await partOffset(req.query.id)) || 0;
   if (!titles.length) return res.status(200).json(none);
   try {
     const series = await findSeries(titles, movie);
     if (!series) return res.status(200).json(none);
     let epHtml = series.html;
     if (!movie || episodeLinks(series.html).length) {
-      const epUrl = await resolveEpisodeUrl(series, { explicit: seasonFromTitles(titles) || seasonFromSubtitle(titles), total, episode, secondPart: isSecondPart(titles), baseTitleHasSubtitle: titles.some(t => baseTitle(t) !== String(t).trim()) });
+      const epUrl = await resolveEpisodeUrl(series, { explicit: seasonFromTitles(titles) || seasonFromSubtitle(titles), total, episode, secondPart: isSecondPart(titles), offset, baseTitleHasSubtitle: titles.some(t => baseTitle(t) !== String(t).trim()) });
       if (!epUrl) return res.status(200).json(none);
       epHtml = await page(epUrl);
     }
